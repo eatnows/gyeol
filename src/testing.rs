@@ -23,6 +23,7 @@ struct Recorder {
     ime_area: Cell<Option<Rect>>,
     theme: Cell<Option<SystemTheme>>,
     reduce_transparency: Cell<bool>,
+    reduce_motion: Cell<bool>,
     next_pick: RefCell<Option<PathBuf>>,
     picks: RefCell<Vec<String>>,
     maximize_toggles: Cell<u32>,
@@ -52,6 +53,10 @@ impl Platform for Recorder {
 
     fn reduce_transparency(&self) -> bool {
         self.reduce_transparency.get()
+    }
+
+    fn reduce_motion(&self) -> bool {
+        self.reduce_motion.get()
     }
 
     fn pick_file(&self, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
@@ -168,6 +173,14 @@ impl<S: View> TestHost<S> {
     /// [`Event::DisplayOptionsChanged`]; `Cx::reduce_transparency` reports `reduce` from now on.
     pub fn set_reduce_transparency(&mut self, reduce: bool) -> &Scene {
         self.platform.reduce_transparency.set(reduce);
+        self.event(Event::DisplayOptionsChanged)
+    }
+
+    /// Pretends the user switched the system's Reduce Motion option and delivers
+    /// [`Event::DisplayOptionsChanged`]; `Cx::prefers_reduced_motion` reports `reduce` from now on
+    /// (it is false until set).
+    pub fn set_reduce_motion(&mut self, reduce: bool) -> &Scene {
+        self.platform.reduce_motion.set(reduce);
         self.event(Event::DisplayOptionsChanged)
     }
 
@@ -960,6 +973,7 @@ mod tests {
     struct Opts {
         events: u32,
         seen: Vec<bool>,
+        motion: Vec<bool>,
     }
 
     impl View for Opts {
@@ -971,8 +985,17 @@ mod tests {
             if matches!(event, Event::DisplayOptionsChanged) {
                 self.events += 1;
                 self.seen.push(cx.reduce_transparency());
+                self.motion.push(cx.prefers_reduced_motion());
             }
         }
+    }
+
+    #[test]
+    fn reduced_motion_defaults_off_and_follows_the_override() {
+        let mut h = TestHost::new(Opts::default(), (50., 50.));
+        h.set_reduce_motion(true);
+        h.set_reduce_motion(false);
+        assert_eq!(h.state().motion, [true, false], "the app is notified and reads the new value");
     }
 
     #[test]

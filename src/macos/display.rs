@@ -1,4 +1,4 @@
-//! The system's display accessibility options (Reduce Transparency) on macOS.
+//! The system's display accessibility options (Reduce Transparency, Reduce Motion) on macOS.
 use std::ptr::NonNull;
 
 use block2::RcBlock;
@@ -10,6 +10,12 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSObject};
 pub fn reduce_transparency() -> bool {
     // SAFETY: a plain getter on the shared workspace.
     unsafe { NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency() }
+}
+
+/// Whether "Reduce motion" is on (System Settings > Accessibility > Display).
+pub fn reduce_motion() -> bool {
+    // SAFETY: a plain getter on the shared workspace.
+    unsafe { NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() }
 }
 
 /// A subscription to changes of the display accessibility options; dropping it unsubscribes.

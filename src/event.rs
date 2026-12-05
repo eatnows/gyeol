@@ -94,8 +94,9 @@ pub enum Event {
     FocusChanged(bool),
     /// The operating system switched between light and dark.
     ThemeChanged(SystemTheme),
-    /// A system display accessibility option changed, such as macOS's Reduce Transparency (see
-    /// [`Cx::reduce_transparency`](crate::Cx::reduce_transparency)); read the options again.
+    /// A system display accessibility option changed, such as macOS's Reduce Transparency or Reduce Motion
+    /// (see [`Cx::reduce_transparency`](crate::Cx::reduce_transparency) and
+    /// [`Cx::prefers_reduced_motion`](crate::Cx::prefers_reduced_motion)); read the options again.
     DisplayOptionsChanged,
     /// Files were dropped on the window. Several files dropped together arrive as one event.
     FilesDropped(Vec<std::path::PathBuf>),

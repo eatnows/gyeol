@@ -34,6 +34,10 @@ pub trait Platform {
     fn reduce_transparency(&self) -> bool {
         false
     }
+    /// Whether the user asked the system to reduce motion (macOS: Accessibility > Display).
+    fn reduce_motion(&self) -> bool {
+        false
+    }
     /// Shows a modal "open" dialog; `None` when cancelled or not implemented on this platform.
     fn pick_file(&self, _filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
         None
@@ -86,6 +90,13 @@ impl Platform for WindowPlatform<'_> {
     fn reduce_transparency(&self) -> bool {
         #[cfg(target_os = "macos")]
         return crate::macos::display::reduce_transparency();
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    fn reduce_motion(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return crate::macos::display::reduce_motion();
         #[cfg(not(target_os = "macos"))]
         false
     }
@@ -305,6 +316,21 @@ impl<'a> Cx<'a> {
     /// macOS only (NSSavePanel); **not implemented** elsewhere, where it returns `None`.
     pub fn pick_save_path(&self, default_name: &str, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
         self.platform.pick_save_path(default_name, filters)
+    }
+
+    /// Whether the user turned on the system's "Reduce motion" accessibility option, so animations
+    /// (spinners, transitions) should be calmed or skipped. macOS only; false elsewhere and in
+    /// headless snapshots. [`Event::DisplayOptionsChanged`] is sent when it changes.
+    ///
+    /// ```ignore
+    /// fn event(&mut self, event: &Event, cx: &mut Cx) {
+    ///     if matches!(event, Event::DisplayOptionsChanged) {
+    ///         self.spin = !cx.prefers_reduced_motion();
+    ///     }
+    /// }
+    /// ```
+    pub fn prefers_reduced_motion(&self) -> bool {
+        self.platform.reduce_motion()
     }
 
     /// Whether the user turned on the system's "Reduce transparency" accessibility option, so translucent
