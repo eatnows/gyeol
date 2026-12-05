@@ -502,6 +502,7 @@ impl<S> Element<S> {
 
     /// Called when the primary mouse button is pressed and released over this element (or a descendant
     /// without a handler of its own).
+    /// Give the element an [`Element::id`] to identify it across layout changes during the click.
     pub fn on_click(mut self, handler: impl Fn(&mut S, &mut Cx) + 'static) -> Self {
         self.on_click = Some(Box::new(handler));
         self.style.cursor = Cursor::Pointer;

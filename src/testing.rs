@@ -534,6 +534,62 @@ mod tests {
         assert_eq!(host.state().count, 1);
     }
 
+    struct ChangingButton {
+        changed: bool,
+        resize: bool,
+        clicks: usize,
+    }
+
+    impl View for ChangingButton {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let id = if self.resize || !self.changed {
+                "first"
+            } else {
+                "second"
+            };
+            div().child(
+                div()
+                    .id(id)
+                    .w(if self.resize && self.changed {
+                        120.
+                    } else {
+                        100.
+                    })
+                    .h(40.)
+                    .on_mouse_down(|s: &mut Self, _, _| s.changed = true)
+                    .on_click(|s: &mut Self, _| s.clicks += 1),
+            )
+        }
+    }
+
+    #[test]
+    fn a_replacement_button_does_not_receive_the_original_buttons_click() {
+        let mut host = TestHost::new(
+            ChangingButton {
+                changed: false,
+                resize: false,
+                clicks: 0,
+            },
+            (200., 100.),
+        );
+        host.click((10., 10.));
+        assert_eq!(host.state().clicks, 0);
+    }
+
+    #[test]
+    fn a_button_still_receives_a_click_when_its_size_changes() {
+        let mut host = TestHost::new(
+            ChangingButton {
+                changed: false,
+                resize: true,
+                clicks: 0,
+            },
+            (200., 100.),
+        );
+        host.click((10., 10.));
+        assert_eq!(host.state().clicks, 1);
+    }
+
     #[test]
     fn clicking_where_nothing_listens_does_nothing() {
         let mut host = app();
