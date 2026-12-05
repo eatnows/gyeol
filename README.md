@@ -24,4 +24,6 @@ gyeol = { git = "https://github.com/eatnows/gyeol", tag = "v0.1.0" }
 
 ## License
 
-Licensed under either of [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT) at your option.
+Copyright 2026 eatnows.
+
+Licensed under the [Apache License, Version 2.0](LICENSE-APACHE).
