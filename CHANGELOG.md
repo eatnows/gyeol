@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/eatnows/gyeol/compare/v0.1.0...v0.1.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* enable crates.io publishing ([af41c8a](https://github.com/eatnows/gyeol/commit/af41c8a7a87de21f5938a60b84816e0476ccc2e6))
+* update yanked transitive dependencies ([582e6d7](https://github.com/eatnows/gyeol/commit/582e6d7516378bab4528ea34f008de3df60708a9))
+
 ## [0.1.0](https://github.com/eatnows/gyeol/compare/v0.0.2...v0.1.0) (2026-12-05)
 
 
