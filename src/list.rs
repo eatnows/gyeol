@@ -2,7 +2,7 @@
 use std::{hash::Hash, ops::Range};
 
 use crate::{
-    element::{div, Element, ElementId},
+    element::{Element, ElementId, div},
     shell::Cx,
 };
 
@@ -64,8 +64,10 @@ pub fn list_rows<S>(
     rows: impl IntoIterator<Item = Element<S>>,
 ) -> Element<S> {
     let rows = rows.into_iter().map(|row| row.h(row_height));
-    div()
-        .id(id)
-        .overflow_y_scroll()
-        .child(div().h(count as f32 * row_height).pt(range.start as f32 * row_height).children(rows))
+    div().id(id).overflow_y_scroll().child(
+        div()
+            .h(count as f32 * row_height)
+            .pt(range.start as f32 * row_height)
+            .children(rows),
+    )
 }

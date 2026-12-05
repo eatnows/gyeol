@@ -3,12 +3,16 @@
 //!
 //!     cargo run --example text_wrap
 //!     cargo run --example text_wrap --features snapshot -- --snapshot out.png [scale]   # headless
-use gyeol::{div, run_view_with, text, Align, Color, Cx, Element, View, WindowOptions};
+use gyeol::{Align, Color, Cx, Element, View, WindowOptions, div, run_view_with, text};
 
 struct Chat;
 
 fn bubble(message: &'static str, mine: bool) -> Element<Chat> {
-    let (fill, ink) = if mine { (Color::hex(0x2f6fed), Color::hex(0xffffff)) } else { (Color::hex(0xe9ebef), Color::hex(0x14202b)) };
+    let (fill, ink) = if mine {
+        (Color::hex(0x2f6fed), Color::hex(0xffffff))
+    } else {
+        (Color::hex(0xe9ebef), Color::hex(0x14202b))
+    };
     div()
         .align_self(if mine { Align::End } else { Align::Start })
         .max_w(260.)
@@ -42,7 +46,8 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let (Some("--snapshot"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
             let scale = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.);
-            let image = gyeol::snapshot::view(Chat, (400., 420.), scale).expect("render the snapshot");
+            let image =
+                gyeol::snapshot::view(Chat, (400., 420.), scale).expect("render the snapshot");
             image.save_png(path).expect("save the png");
             println!("wrote {path}");
             return;

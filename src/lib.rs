@@ -6,19 +6,19 @@
 
 pub mod element;
 mod error;
-#[cfg(target_os = "macos")]
-mod macos;
 pub mod event;
-pub mod icon;
-pub mod image;
-pub mod input;
 mod gpu;
+pub mod icon;
 #[cfg(feature = "svg")]
 mod icon_render;
+pub mod image;
 mod image_render;
+pub mod input;
 mod layout;
-pub mod pointer;
 pub mod list;
+#[cfg(target_os = "macos")]
+mod macos;
+pub mod pointer;
 pub mod renderer;
 pub mod scene;
 pub mod shaper;
@@ -28,18 +28,27 @@ pub mod testing;
 mod text;
 pub mod view;
 
-pub use element::{div, icon_from, image_surface, paths, text, Align, Cursor, Direction, Element, ElementId, HoverStyle, Justify, Length, MouseEvent, Overflow, Style};
-pub use error::{Error, Result};
 #[cfg(feature = "svg")]
 pub use element::icon;
+pub use element::{
+    Align, Cursor, Direction, Element, ElementId, HoverStyle, Justify, Length, MouseEvent,
+    Overflow, Style, div, icon_from, image_surface, paths, text,
+};
+pub use error::{Error, Result};
 pub use event::{Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme};
+pub use icon::{
+    FillRule, Icon, IconCommand, IconData, IconFill, IconShape, IconStroke, LineCap, LineJoin,
+};
 pub use image::{Checkerboard, ImageBuffer, ImageDraw, ImageFilter, ImageView, PixelRect};
-pub use input::{cycle_focus, text_input, InputChange, InputStyle, TextInput};
+pub use input::{InputChange, InputStyle, TextInput, cycle_focus, text_input};
+pub use list::{list_rows, uniform_list};
 pub use pointer::{PointerKind, PointerSample};
 pub use renderer::{Acquired, Renderer};
-pub use scene::{BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, RadialSize, MAX_GRADIENT_LAYERS, MAX_GRADIENT_STOPS, Path, PathCommand, Quad, Rect, Scene, Shadow, Text, Transform, MAX_SHADOWS};
-pub use icon::{FillRule, Icon, IconCommand, IconData, IconFill, IconShape, IconStroke, LineCap, LineJoin};
-pub use list::{list_rows, uniform_list};
+pub use scene::{
+    BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, MAX_GRADIENT_LAYERS,
+    MAX_GRADIENT_STOPS, MAX_SHADOWS, Path, PathCommand, Quad, RadialSize, Rect, Scene, Shadow,
+    Text, Transform,
+};
 pub use shaper::{Shaper, TextStyle};
-pub use shell::{run, run_with, App, Appearance, Cx, Material, Platform, WindowOptions};
-pub use view::{run_view, run_view_with, View};
+pub use shell::{App, Appearance, Cx, Material, Platform, WindowOptions, run, run_with};
+pub use view::{View, run_view, run_view_with};

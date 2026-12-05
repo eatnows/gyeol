@@ -49,7 +49,12 @@ pub(crate) struct ImageRenderer {
 const KEEP_FRAMES: u64 = 600;
 
 impl ImageRenderer {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout, tex_layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+        tex_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gyeol image shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("image.wgsl").into()),
@@ -121,7 +126,13 @@ impl ImageRenderer {
 
     /// Brings the image's texture up to date and queues a draw; returns its draw index, or `None` when
     /// there is nothing to draw.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tex_layout: &wgpu::BindGroupLayout, image: &ImageDraw) -> Option<u32> {
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        tex_layout: &wgpu::BindGroupLayout,
+        image: &ImageDraw,
+    ) -> Option<u32> {
         let max = device.limits().max_texture_dimension_2d;
         let id = image.buffer.id();
         let frame = self.frame;
@@ -138,7 +149,11 @@ impl ImageRenderer {
             let gpu = self.cache.entry(id).or_insert_with(|| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("gyeol image"),
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
@@ -152,17 +167,34 @@ impl ImageRenderer {
                         label: Some("gyeol image group"),
                         layout: tex_layout,
                         entries: &[
-                            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(sampler),
+                            },
                         ],
                     })
                 };
                 let (linear, nearest) = (group(&self.linear), group(&self.nearest));
                 // revision 0 is older than any history: the first sync uploads everything.
-                GpuImage { texture, size: (w, h), revision: 0, linear, nearest, last_used: frame }
+                GpuImage {
+                    texture,
+                    size: (w, h),
+                    revision: 0,
+                    linear,
+                    nearest,
+                    last_used: frame,
+                }
             });
             gpu.last_used = frame;
-            let dirty = if gpu.revision == 0 { Dirty::All } else { state.dirty_since(gpu.revision) };
+            let dirty = if gpu.revision == 0 {
+                Dirty::All
+            } else {
+                state.dirty_since(gpu.revision)
+            };
             let rect = match dirty {
                 Dirty::Nothing => None,
                 Dirty::All => Some(PixelRect::new(0, 0, w, h)),
@@ -172,10 +204,27 @@ impl ImageRenderer {
                 // The rows start at the rectangle's corner but keep the buffer's stride, so no copy is needed.
                 let offset = (r.y as usize * w as usize + r.x as usize) * 4;
                 queue.write_texture(
-                    wgpu::TexelCopyTextureInfo { texture: &gpu.texture, mip_level: 0, origin: wgpu::Origin3d { x: r.x, y: r.y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &gpu.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: r.x,
+                            y: r.y,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
                     &pixels[offset..],
-                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(r.h) },
-                    wgpu::Extent3d { width: r.w, height: r.h, depth_or_array_layers: 1 },
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(r.h),
+                    },
+                    wgpu::Extent3d {
+                        width: r.w,
+                        height: r.h,
+                        depth_or_array_layers: 1,
+                    },
                 );
                 uploaded = r.w as u64 * r.h as u64 * 4;
             }
@@ -205,18 +254,26 @@ impl ImageRenderer {
 
     /// Uploads this frame's instances; call once all images are prepared.
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.instances.write(device, queue, bytemuck::cast_slice(&self.frame_instances));
+        self.instances
+            .write(device, queue, bytemuck::cast_slice(&self.frame_instances));
         let frame = self.frame;
         self.cache.retain(|_, g| g.last_used + KEEP_FRAMES > frame);
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, globals_group: &wgpu::BindGroup, draws: std::ops::Range<u32>) {
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        globals_group: &wgpu::BindGroup,
+        draws: std::ops::Range<u32>,
+    ) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, globals_group, &[]);
         pass.set_vertex_buffer(0, self.instances.buffer.slice(..));
         for i in draws {
             let (id, nearest) = self.draws[i as usize];
-            let Some(gpu) = self.cache.get(&id) else { continue };
+            let Some(gpu) = self.cache.get(&id) else {
+                continue;
+            };
             pass.set_bind_group(1, if nearest { &gpu.nearest } else { &gpu.linear }, &[]);
             pass.draw(0..6, i..i + 1);
         }
@@ -226,14 +283,23 @@ impl ImageRenderer {
 #[cfg(test)]
 mod tests {
     use crate::{
+        Renderer, Shaper,
         image::{ImageBuffer, ImageDraw, ImageFilter, PixelRect},
         scene::{Rect, Scene},
-        Renderer, Shaper,
     };
 
     fn draw(buffer: &ImageBuffer) -> Scene {
         let mut scene = Scene::default();
-        scene.push_image(ImageDraw { buffer: buffer.clone(), origin: (0., 0.), zoom: 1., filter: ImageFilter::Nearest, checkerboard: None, opacity: 1., clip: None::<Rect>, transform: Default::default() });
+        scene.push_image(ImageDraw {
+            buffer: buffer.clone(),
+            origin: (0., 0.),
+            zoom: 1.,
+            filter: ImageFilter::Nearest,
+            checkerboard: None,
+            opacity: 1.,
+            clip: None::<Rect>,
+            transform: Default::default(),
+        });
         scene
     }
 
@@ -244,16 +310,26 @@ mod tests {
 
     #[test]
     fn a_texture_is_uploaded_once_then_only_the_dirty_rectangle_then_nothing() {
-        let Ok(mut renderer) = Renderer::offscreen((64., 64.), 1.) else { return eprintln!("skipping, no GPU") };
+        let Ok(mut renderer) = Renderer::offscreen((64., 64.), 1.) else {
+            return eprintln!("skipping, no GPU");
+        };
         let mut shaper = Shaper::new();
         let buffer = ImageBuffer::new(64, 64);
         buffer.fill([255, 0, 0, 255]);
         let scene = draw(&buffer);
 
         renderer.render_to_image(&scene, &mut shaper);
-        assert_eq!(renderer.image_upload_bytes(), 64 * 64 * 4, "first frame: the whole image");
+        assert_eq!(
+            renderer.image_upload_bytes(),
+            64 * 64 * 4,
+            "first frame: the whole image"
+        );
         let pixels = renderer.render_to_image(&scene, &mut shaper);
-        assert_eq!(renderer.image_upload_bytes(), 0, "same revision: nothing is uploaded");
+        assert_eq!(
+            renderer.image_upload_bytes(),
+            0,
+            "same revision: nothing is uploaded"
+        );
         assert_eq!(px(&pixels, 64, 30, 30), [255, 0, 0, 255]);
 
         buffer.edit(Some(PixelRect::new(10, 20, 8, 4)), |p, w| {
@@ -265,9 +341,17 @@ mod tests {
             }
         });
         let pixels = renderer.render_to_image(&scene, &mut shaper);
-        assert_eq!(renderer.image_upload_bytes(), 8 * 4 * 4, "only the dirty rectangle");
+        assert_eq!(
+            renderer.image_upload_bytes(),
+            8 * 4 * 4,
+            "only the dirty rectangle"
+        );
         assert_eq!(px(&pixels, 64, 12, 21), [0, 255, 0, 255], "the edit shows");
-        assert_eq!(px(&pixels, 64, 9, 21), [255, 0, 0, 255], "its surroundings are untouched");
+        assert_eq!(
+            px(&pixels, 64, 9, 21),
+            [255, 0, 0, 255],
+            "its surroundings are untouched"
+        );
         assert_eq!(px(&pixels, 64, 12, 24), [255, 0, 0, 255]);
 
         // Two edits between frames upload their union.
@@ -279,14 +363,27 @@ mod tests {
         buffer.resize(32, 16);
         buffer.fill([0, 0, 255, 255]);
         let pixels = renderer.render_to_image(&scene, &mut shaper);
-        assert_eq!(renderer.image_upload_bytes(), 32 * 16 * 4, "a new size is a new texture, uploaded whole");
+        assert_eq!(
+            renderer.image_upload_bytes(),
+            32 * 16 * 4,
+            "a new size is a new texture, uploaded whole"
+        );
         assert_eq!(px(&pixels, 64, 20, 8), [0, 0, 255, 255]);
-        assert_eq!(px(&pixels, 64, 40, 8)[3], 0, "outside the smaller image is empty");
+        assert_eq!(
+            px(&pixels, 64, 40, 8)[3],
+            0,
+            "outside the smaller image is empty"
+        );
     }
 
     #[test]
     fn two_renderers_each_catch_up_on_their_own() {
-        let (Ok(mut a), Ok(mut b)) = (Renderer::offscreen((8., 8.), 1.), Renderer::offscreen((8., 8.), 1.)) else { return eprintln!("skipping, no GPU") };
+        let (Ok(mut a), Ok(mut b)) = (
+            Renderer::offscreen((8., 8.), 1.),
+            Renderer::offscreen((8., 8.), 1.),
+        ) else {
+            return eprintln!("skipping, no GPU");
+        };
         let mut shaper = Shaper::new();
         let buffer = ImageBuffer::new(8, 8);
         let scene = draw(&buffer);

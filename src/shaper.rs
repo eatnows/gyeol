@@ -1,7 +1,9 @@
 //! Text shaping and measuring. Needs no GPU, so layout code and tests can use it directly.
 use std::collections::HashMap;
 
-use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap};
+use cosmic_text::{
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap,
+};
 
 /// How a run of text looks: size plus optional family, weight and slant.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,7 +19,12 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub fn new(size: f32) -> TextStyle {
-        TextStyle { size, family: None, weight: 400, italic: false }
+        TextStyle {
+            size,
+            family: None,
+            weight: 400,
+            italic: false,
+        }
     }
 
     pub fn family(mut self, family: &'static str) -> TextStyle {
@@ -80,7 +87,11 @@ impl Shaper {
         // system font (San Francisco) as a queryable face named "System Font"; point the alias at it.
         #[cfg(target_os = "macos")]
         font_system.db_mut().set_sans_serif_family("System Font");
-        Shaper { font_system, shaped: HashMap::new(), frame: 0 }
+        Shaper {
+            font_system,
+            shaped: HashMap::new(),
+            frame: 0,
+        }
     }
 
     /// Height of one line of text at `size`.
@@ -91,7 +102,12 @@ impl Shaper {
     /// The size of `text` wrapped to lines at most `max_width` wide: at spaces, or between characters
     /// when a single word is wider than that (so unspaced Korean or CJK text breaks anywhere). Explicit
     /// `\n` start new lines; each line is [`Shaper::line_height`] tall. The width is the longest line.
-    pub fn wrapped_size(&mut self, text: &str, style: impl Into<TextStyle>, max_width: f32) -> (f32, f32) {
+    pub fn wrapped_size(
+        &mut self,
+        text: &str,
+        style: impl Into<TextStyle>,
+        max_width: f32,
+    ) -> (f32, f32) {
         let style = style.into();
         let (buffer, _) = self.buffer_and_fonts_wrapped(text, style, Some(max_width));
         let (mut width, mut lines) = (0f32, 0usize);
@@ -112,7 +128,9 @@ impl Shaper {
     /// Positions inside a multi-character cluster snap to the cluster's start.
     pub fn caret_x(&mut self, text: &str, style: impl Into<TextStyle>, byte: usize) -> f32 {
         let (buffer, _) = self.buffer_and_fonts(text, style.into());
-        let Some(run) = buffer.layout_runs().next() else { return 0. };
+        let Some(run) = buffer.layout_runs().next() else {
+            return 0.;
+        };
         for glyph in run.glyphs {
             if byte <= glyph.start {
                 return glyph.x;
@@ -127,7 +145,9 @@ impl Shaper {
     /// The byte index of the caret position closest to `x` (used for clicking into text).
     pub fn hit(&mut self, text: &str, style: impl Into<TextStyle>, x: f32) -> usize {
         let (buffer, _) = self.buffer_and_fonts(text, style.into());
-        let Some(run) = buffer.layout_runs().next() else { return 0 };
+        let Some(run) = buffer.layout_runs().next() else {
+            return 0;
+        };
         for glyph in run.glyphs {
             if x < glyph.x + glyph.w / 2. {
                 return glyph.start.min(text.len());
@@ -147,32 +167,51 @@ impl Shaper {
     }
 
     /// The shaped `text`, plus the font system (needed to rasterize its glyphs).
-    pub(crate) fn buffer_and_fonts(&mut self, text: &str, style: TextStyle) -> (&Buffer, &mut FontSystem) {
+    pub(crate) fn buffer_and_fonts(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+    ) -> (&Buffer, &mut FontSystem) {
         self.buffer_and_fonts_wrapped(text, style, None)
     }
 
     /// Like [`Shaper::buffer_and_fonts`], wrapped at `wrap` logical pixels when given.
-    pub(crate) fn buffer_and_fonts_wrapped(&mut self, text: &str, style: TextStyle, wrap: Option<f32>) -> (&Buffer, &mut FontSystem) {
+    pub(crate) fn buffer_and_fonts_wrapped(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        wrap: Option<f32>,
+    ) -> (&Buffer, &mut FontSystem) {
         let frame = self.frame;
-        let entry = self.shaped.entry((text.to_string(), style.key(), wrap.map(f32::to_bits))).or_insert_with(|| {
-            let size = style.size;
-            let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(size, Self::line_height(size)));
-            buffer.set_wrap(if wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
-            buffer.set_size(wrap, None);
-            let mut attrs = Attrs::new();
-            if let Some(name) = style.family {
-                attrs = attrs.family(Family::Name(name));
-            }
-            if style.weight != 400 {
-                attrs = attrs.weight(Weight(style.weight));
-            }
-            if style.italic {
-                attrs = attrs.style(FontStyle::Italic);
-            }
-            buffer.set_text(text, &attrs, Shaping::Advanced, None);
-            buffer.shape_until_scroll(&mut self.font_system, false);
-            (buffer, frame)
-        });
+        let entry = self
+            .shaped
+            .entry((text.to_string(), style.key(), wrap.map(f32::to_bits)))
+            .or_insert_with(|| {
+                let size = style.size;
+                let mut buffer = Buffer::new(
+                    &mut self.font_system,
+                    Metrics::new(size, Self::line_height(size)),
+                );
+                buffer.set_wrap(if wrap.is_some() {
+                    Wrap::WordOrGlyph
+                } else {
+                    Wrap::None
+                });
+                buffer.set_size(wrap, None);
+                let mut attrs = Attrs::new();
+                if let Some(name) = style.family {
+                    attrs = attrs.family(Family::Name(name));
+                }
+                if style.weight != 400 {
+                    attrs = attrs.weight(Weight(style.weight));
+                }
+                if style.italic {
+                    attrs = attrs.style(FontStyle::Italic);
+                }
+                buffer.set_text(text, &attrs, Shaping::Advanced, None);
+                buffer.shape_until_scroll(&mut self.font_system, false);
+                (buffer, frame)
+            });
         entry.1 = frame;
         (&entry.0, &mut self.font_system)
     }
@@ -189,14 +228,25 @@ mod tests {
         let mut last = -1.0;
         for (byte, _) in text.char_indices() {
             let x = shaper.caret_x(text, 16., byte);
-            assert!(x > last, "caret x must increase at byte {byte}: {x} <= {last}");
+            assert!(
+                x > last,
+                "caret x must increase at byte {byte}: {x} <= {last}"
+            );
             last = x;
-            assert_eq!(shaper.hit(text, 16., x + 0.5), byte, "clicking just right of the caret at {byte}");
+            assert_eq!(
+                shaper.hit(text, 16., x + 0.5),
+                byte,
+                "clicking just right of the caret at {byte}"
+            );
         }
         let end = shaper.caret_x(text, 16., text.len());
         assert!(end > last);
         assert!((end - shaper.width(text, 16.)).abs() < 0.01);
-        assert_eq!(shaper.hit(text, 16., end + 50.), text.len(), "clicking past the end lands at the end");
+        assert_eq!(
+            shaper.hit(text, 16., end + 50.),
+            text.len(),
+            "clicking past the end lands at the end"
+        );
         assert_eq!(shaper.hit(text, 16., -5.), 0);
     }
 
@@ -214,9 +264,17 @@ mod tests {
         assert_eq!(TextStyle::new(16.).weight(0).weight, 1);
         assert_eq!(TextStyle::new(16.).weight(5000).weight, 1000);
         assert_eq!(TextStyle::new(16.).bold(), TextStyle::new(16.).weight(700));
-        assert_ne!(TextStyle::new(16.).weight(500), TextStyle::new(16.), "weights are part of the shaping cache key");
+        assert_ne!(
+            TextStyle::new(16.).weight(500),
+            TextStyle::new(16.),
+            "weights are part of the shaping cache key"
+        );
         let mut shaper = Shaper::new();
-        let (light, regular, heavy) = (TextStyle::new(16.).weight(300), TextStyle::new(16.), TextStyle::new(16.).weight(800));
+        let (light, regular, heavy) = (
+            TextStyle::new(16.).weight(300),
+            TextStyle::new(16.),
+            TextStyle::new(16.).weight(800),
+        );
         let mut w = |s| shaper.width("Hello world", s);
         let (l, r, h) = (w(light), w(regular), w(heavy));
         assert!(l <= r && r < h, "heavier text is not narrower: {l} {r} {h}");
@@ -229,7 +287,15 @@ mod tests {
         let bold = shaper.width("Hello world", TextStyle::new(16.).bold());
         assert!(bold > plain, "bold text is wider: {bold} vs {plain}");
         let mono = |s: &mut Shaper, t: &str| s.width(t, TextStyle::new(16.).family("Menlo"));
-        assert_eq!(mono(&mut shaper, "iiiiii"), mono(&mut shaper, "WWWWWW"), "a monospace family gives every character the same width");
-        assert_ne!(shaper.width("iiiiii", 16.), shaper.width("WWWWWW", 16.), "the default family is proportional");
+        assert_eq!(
+            mono(&mut shaper, "iiiiii"),
+            mono(&mut shaper, "WWWWWW"),
+            "a monospace family gives every character the same width"
+        );
+        assert_ne!(
+            shaper.width("iiiiii", 16.),
+            shaper.width("WWWWWW", 16.),
+            "the default family is proportional"
+        );
     }
 }

@@ -13,7 +13,11 @@ pub struct Modifiers {
 impl Modifiers {
     /// The platform's shortcut modifier: Cmd on macOS, Ctrl elsewhere.
     pub fn command(self) -> bool {
-        if cfg!(target_os = "macos") { self.logo } else { self.ctrl }
+        if cfg!(target_os = "macos") {
+            self.logo
+        } else {
+            self.ctrl
+        }
     }
 }
 
@@ -64,7 +68,10 @@ pub enum Key {
 pub enum Ime {
     /// The text being composed, shown provisionally. Empty means the composition ended.
     /// `cursor` is a byte range inside `text`, if the input method reports one.
-    Preedit { text: String, cursor: Option<(usize, usize)> },
+    Preedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
     /// Finished text to insert.
     Commit(String),
 }
@@ -78,17 +85,31 @@ pub enum SystemTheme {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    MouseMoved { pos: (f32, f32) },
-    MousePressed { button: MouseButton, pos: (f32, f32), click_count: u32 },
-    MouseReleased { button: MouseButton, pos: (f32, f32) },
-    Scroll { delta: ScrollDelta, pos: (f32, f32) },
+    MouseMoved {
+        pos: (f32, f32),
+    },
+    MousePressed {
+        button: MouseButton,
+        pos: (f32, f32),
+        click_count: u32,
+    },
+    MouseReleased {
+        button: MouseButton,
+        pos: (f32, f32),
+    },
+    Scroll {
+        delta: ScrollDelta,
+        pos: (f32, f32),
+    },
     KeyDown {
         key: Key,
         /// Text this key press types (never control characters). Ignore it while a shortcut modifier is held.
         text: Option<String>,
         repeat: bool,
     },
-    KeyUp { key: Key },
+    KeyUp {
+        key: Key,
+    },
     Ime(Ime),
     /// The window gained or lost keyboard focus.
     FocusChanged(bool),

@@ -46,12 +46,26 @@ pub struct PointerSample {
 impl PointerSample {
     /// A mouse reading: pressure 1 while `pressed`.
     pub fn mouse(pos: (f32, f32), pressed: bool) -> PointerSample {
-        PointerSample { pos, pressure: if pressed { 1. } else { 0. }, tilt: None, rotation: None, kind: PointerKind::Mouse, time: 0. }
+        PointerSample {
+            pos,
+            pressure: if pressed { 1. } else { 0. },
+            tilt: None,
+            rotation: None,
+            kind: PointerKind::Mouse,
+            time: 0.,
+        }
     }
 
     /// A pen reading with `pressure` (clamped to 0..=1).
     pub fn pen(pos: (f32, f32), pressure: f32) -> PointerSample {
-        PointerSample { pos, pressure: pressure.clamp(0., 1.), tilt: None, rotation: None, kind: PointerKind::Pen, time: 0. }
+        PointerSample {
+            pos,
+            pressure: pressure.clamp(0., 1.),
+            tilt: None,
+            rotation: None,
+            kind: PointerKind::Pen,
+            time: 0.,
+        }
     }
 
     pub fn with_pressure(mut self, pressure: f32) -> Self {
@@ -103,12 +117,18 @@ impl PointerQueue {
     /// The samples up to and including the one at `pos` (all of them if none is there) and the
     /// reading that describes the event: the one at `pos`, else the newest known.
     pub fn take(&mut self, pos: (f32, f32)) -> (Vec<PointerSample>, Option<PointerSample>) {
-        let at = self.samples.iter().position(|s| (s.pos.0 - pos.0).abs() < SAME_POINT && (s.pos.1 - pos.1).abs() < SAME_POINT);
+        let at = self.samples.iter().position(|s| {
+            (s.pos.0 - pos.0).abs() < SAME_POINT && (s.pos.1 - pos.1).abs() < SAME_POINT
+        });
         let taken: Vec<PointerSample> = match at {
             Some(i) => self.samples.drain(..=i).collect(),
             None => self.samples.drain(..).collect(),
         };
-        let current = if at.is_some() { taken.last().copied() } else { self.latest };
+        let current = if at.is_some() {
+            taken.last().copied()
+        } else {
+            self.latest
+        };
         (taken, current)
     }
 }
@@ -167,6 +187,9 @@ mod tests {
     #[test]
     fn builders_clamp() {
         let s = PointerSample::pen((0., 0.), 1.7).tilt(-3., 0.5).eraser();
-        assert_eq!((s.pressure, s.tilt, s.kind), (1., Some((-1., 0.5)), PointerKind::Eraser));
+        assert_eq!(
+            (s.pressure, s.tilt, s.kind),
+            (1., Some((-1., 0.5)), PointerKind::Eraser)
+        );
     }
 }

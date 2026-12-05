@@ -12,8 +12,8 @@
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
     },
 };
 
@@ -49,14 +49,27 @@ impl PixelRect {
             return self;
         }
         let (x0, y0) = (self.x.min(other.x), self.y.min(other.y));
-        let (x1, y1) = ((self.x + self.w).max(other.x + other.w), (self.y + self.h).max(other.y + other.h));
-        PixelRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+        let (x1, y1) = (
+            (self.x + self.w).max(other.x + other.w),
+            (self.y + self.h).max(other.y + other.h),
+        );
+        PixelRect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        }
     }
 
     /// The part inside a `width` x `height` image.
     pub fn clamped(self, width: u32, height: u32) -> PixelRect {
         let (x, y) = (self.x.min(width), self.y.min(height));
-        PixelRect { x, y, w: self.w.min(width - x), h: self.h.min(height - y) }
+        PixelRect {
+            x,
+            y,
+            w: self.w.min(width - x),
+            h: self.h.min(height - y),
+        }
     }
 }
 
@@ -125,7 +138,12 @@ pub struct ImageBuffer {
 impl std::fmt::Debug for ImageBuffer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (w, h) = self.size();
-        write!(f, "ImageBuffer(#{} {w}x{h} rev {})", self.shared.id, self.revision())
+        write!(
+            f,
+            "ImageBuffer(#{} {w}x{h} rev {})",
+            self.shared.id,
+            self.revision()
+        )
     }
 }
 
@@ -138,15 +156,30 @@ impl ImageBuffer {
     /// An image from premultiplied RGBA pixels, `width * height * 4` bytes, rows from the top.
     pub fn from_rgba(width: u32, height: u32, pixels: Vec<u8>) -> Result<ImageBuffer> {
         if pixels.len() != width as usize * height as usize * 4 {
-            return Err(Error(format!("image buffer: {} bytes is not {width}x{height} RGBA", pixels.len())));
+            return Err(Error(format!(
+                "image buffer: {} bytes is not {width}x{height} RGBA",
+                pixels.len()
+            )));
         }
         Ok(Self::make(width, height, pixels))
     }
 
     fn make(width: u32, height: u32, pixels: Vec<u8>) -> ImageBuffer {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let state = State { width, height, pixels, revision: 1, history: VecDeque::new(), floor: 1 };
-        ImageBuffer { shared: Arc::new(Shared { id: NEXT.fetch_add(1, Ordering::Relaxed), state: Mutex::new(state) }) }
+        let state = State {
+            width,
+            height,
+            pixels,
+            revision: 1,
+            history: VecDeque::new(),
+            floor: 1,
+        };
+        ImageBuffer {
+            shared: Arc::new(Shared {
+                id: NEXT.fetch_add(1, Ordering::Relaxed),
+                state: Mutex::new(state),
+            }),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -215,7 +248,11 @@ impl ImageBuffer {
 
     /// Sets every pixel to premultiplied `rgba`.
     pub fn fill(&self, rgba: [u8; 4]) {
-        self.edit(None, |pixels, _| pixels.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&rgba)));
+        self.edit(None, |pixels, _| {
+            pixels
+                .chunks_exact_mut(4)
+                .for_each(|px| px.copy_from_slice(&rgba))
+        });
     }
 
     /// Changes the size to `width` x `height`; the image becomes fully transparent.
@@ -297,7 +334,12 @@ pub struct ImageView {
 
 impl Default for ImageView {
     fn default() -> Self {
-        ImageView { zoom: 1., pan: (0., 0.), filter: ImageFilter::Auto, checkerboard: None }
+        ImageView {
+            zoom: 1.,
+            pan: (0., 0.),
+            filter: ImageFilter::Auto,
+            checkerboard: None,
+        }
     }
 }
 
@@ -348,7 +390,10 @@ impl ImageView {
     pub fn zoom_at(mut self, anchor: (f32, f32), factor: f32, min: f32, max: f32) -> Self {
         let new = (self.zoom * factor).clamp(min, max);
         let k = new / self.zoom;
-        self.pan = (anchor.0 - (anchor.0 - self.pan.0) * k, anchor.1 - (anchor.1 - self.pan.1) * k);
+        self.pan = (
+            anchor.0 - (anchor.0 - self.pan.0) * k,
+            anchor.1 - (anchor.1 - self.pan.1) * k,
+        );
         self.zoom = new;
         self
     }
@@ -357,7 +402,9 @@ impl ImageView {
     /// with `margin` pixels to spare on every side.
     pub fn fit(mut self, image: (u32, u32), view: (f32, f32), margin: f32) -> Self {
         let (iw, ih) = (image.0.max(1) as f32, image.1.max(1) as f32);
-        let zoom = ((view.0 - 2. * margin) / iw).min((view.1 - 2. * margin) / ih).max(f32::MIN_POSITIVE);
+        let zoom = ((view.0 - 2. * margin) / iw)
+            .min((view.1 - 2. * margin) / ih)
+            .max(f32::MIN_POSITIVE);
         self.zoom = zoom;
         self.pan = ((view.0 - iw * zoom) / 2., (view.1 - ih * zoom) / 2.);
         self
@@ -398,9 +445,17 @@ mod tests {
         b.write_rect(PixelRect::new(10, 8, 2, 2), &[1; 16]);
         assert_eq!(b.revision(), r0 + 2);
         assert_eq!(rev_rect(&b, r0), Dirty::Rect(PixelRect::new(1, 2, 11, 8)));
-        assert_eq!(rev_rect(&b, r0 + 1), Dirty::Rect(PixelRect::new(10, 8, 2, 2)), "a copy that saw the first edit needs only the second");
+        assert_eq!(
+            rev_rect(&b, r0 + 1),
+            Dirty::Rect(PixelRect::new(10, 8, 2, 2)),
+            "a copy that saw the first edit needs only the second"
+        );
         b.fill([0, 0, 0, 0]);
-        assert_eq!(rev_rect(&b, r0 + 1), Dirty::All, "an edit with no rectangle may have changed anything");
+        assert_eq!(
+            rev_rect(&b, r0 + 1),
+            Dirty::All,
+            "an edit with no rectangle may have changed anything"
+        );
         assert_eq!(rev_rect(&b, b.revision()), Dirty::Nothing);
     }
 
@@ -412,7 +467,10 @@ mod tests {
             b.write_rect(PixelRect::new(0, 0, 1, 1), &[0; 4]);
         }
         assert_eq!(rev_rect(&b, start), Dirty::All, "too far behind to patch");
-        assert!(matches!(rev_rect(&b, b.revision() - 3), Dirty::Rect(_)), "recent copies still patch");
+        assert!(
+            matches!(rev_rect(&b, b.revision() - 3), Dirty::Rect(_)),
+            "recent copies still patch"
+        );
         let before = b.revision();
         b.resize(8, 8);
         assert_eq!(b.size(), (8, 8));
@@ -458,8 +516,16 @@ mod tests {
         }
         assert_eq!(v.pixel_at((11., -5.), 8, 8), Some((0, 0)));
         assert_eq!(v.pixel_at((9., -5.), 8, 8), None, "left of the image");
-        assert_eq!(v.pixel_at((10. + 8. * 4. - 0.1, -6. + 7. * 4.), 8, 8), Some((7, 7)), "the last pixel");
-        assert_eq!(v.pixel_at((10. + 8. * 4., -6.), 8, 8), None, "just past the right edge");
+        assert_eq!(
+            v.pixel_at((10. + 8. * 4. - 0.1, -6. + 7. * 4.), 8, 8),
+            Some((7, 7)),
+            "the last pixel"
+        );
+        assert_eq!(
+            v.pixel_at((10. + 8. * 4., -6.), 8, 8),
+            None,
+            "just past the right edge"
+        );
     }
 
     #[test]
@@ -471,13 +537,21 @@ mod tests {
         assert_eq!(z.zoom, 3.);
         let after = z.local_to_image(anchor);
         assert!((before.0 - after.0).abs() < 1e-4 && (before.1 - after.1).abs() < 1e-4);
-        assert_eq!(v.zoom_at(anchor, 100., 0.1, 8.).zoom, 8., "clamped to the maximum");
+        assert_eq!(
+            v.zoom_at(anchor, 100., 0.1, 8.).zoom,
+            8.,
+            "clamped to the maximum"
+        );
     }
 
     #[test]
     fn fit_centers_the_image_in_the_box() {
         let v = ImageView::new().fit((100, 50), (400., 300.), 10.);
         assert_eq!(v.zoom, 3.8);
-        assert!((v.pan.0 - 10.).abs() < 1e-4 && (v.pan.1 - (300. - 190.) / 2.).abs() < 1e-4, "{:?}", v.pan);
+        assert!(
+            (v.pan.0 - 10.).abs() < 1e-4 && (v.pan.1 - (300. - 190.) / 2.).abs() < 1e-4,
+            "{:?}",
+            v.pan
+        );
     }
 }

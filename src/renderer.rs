@@ -5,9 +5,12 @@ use bytemuck::{Pod, Zeroable};
 use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
-    error::{err, Error, Result},
+    error::{Error, Result, err},
     gpu::{Globals, GrowBuffer},
-    scene::{Gradient, GradientKind, Item, Path, PathCommand, Quad, RadialSize, Rect, Scene, MAX_GRADIENT_STOPS},
+    scene::{
+        Gradient, GradientKind, Item, MAX_GRADIENT_STOPS, Path, PathCommand, Quad, RadialSize,
+        Rect, Scene,
+    },
     shaper::Shaper,
     text::TextSystem,
 };
@@ -73,7 +76,12 @@ fn encode_gradient(gradient: &Gradient, bounds: Rect, out: &mut Vec<[f32; 4]>) -
     for (i, (position, color)) in stops.iter().enumerate() {
         positions[i] = *position;
         // Premultiplied, so stops blend the way CSS does: `red -> transparent` fades, it does not go dark.
-        colors[i] = [color.r * color.a, color.g * color.a, color.b * color.a, color.a];
+        colors[i] = [
+            color.r * color.a,
+            color.g * color.a,
+            color.b * color.a,
+            color.a,
+        ];
     }
     let start = out.len();
     out.push([kind, stops.len() as f32, 0., 0.]);
@@ -88,13 +96,31 @@ fn encode_gradient(gradient: &Gradient, bounds: Rect, out: &mut Vec<[f32; 4]>) -
 impl QuadInstance {
     fn new(q: &Quad, extras: &mut Vec<[f32; 4]>) -> Self {
         let offset = extras.len() as u32;
-        let layers = q.gradients.iter().filter(|g| encode_gradient(g, q.bounds, extras)).count() as u32;
+        let layers = q
+            .gradients
+            .iter()
+            .filter(|g| encode_gradient(g, q.bounds, extras))
+            .count() as u32;
         for shadow in q.shadows.iter().chain(q.inset_shadows.iter()) {
-            extras.push([shadow.offset.0, shadow.offset.1, shadow.blur.max(0.), shadow.spread]);
+            extras.push([
+                shadow.offset.0,
+                shadow.offset.1,
+                shadow.blur.max(0.),
+                shadow.spread,
+            ]);
             extras.push(shadow.color.to_array());
         }
         // A gaussian is negligible past 3 sigma = 1.5 blur radii.
-        let pad = q.shadows.iter().map(|s| s.blur.max(0.) * 1.5 + s.spread.max(0.) + s.offset.0.abs().max(s.offset.1.abs()) + 1.).fold(0., f32::max);
+        let pad = q
+            .shadows
+            .iter()
+            .map(|s| {
+                s.blur.max(0.) * 1.5
+                    + s.spread.max(0.)
+                    + s.offset.0.abs().max(s.offset.1.abs())
+                    + 1.
+            })
+            .fold(0., f32::max);
         QuadInstance {
             pos: [q.bounds.x, q.bounds.y],
             size: [q.bounds.w, q.bounds.h],
@@ -102,7 +128,12 @@ impl QuadInstance {
             border_color: q.border_color.to_array(),
             radii: q.corner_radii,
             border_widths: q.border_widths,
-            extras: [offset, layers, q.shadows.len() as u32, q.inset_shadows.len() as u32],
+            extras: [
+                offset,
+                layers,
+                q.shadows.len() as u32,
+                q.inset_shadows.len() as u32,
+            ],
             pad,
             backdrop: q.backdrop_blur.map_or([0.; 2], |b| [b.radius, b.saturate]),
             transform: q.transform.to_array(),
@@ -169,7 +200,9 @@ struct BackdropPlan {
 /// The scissor rectangle in device pixels for a logical clip (`None` clip = the whole target), or
 /// `None` when nothing of it is visible.
 fn scissor_rect(clip: Option<Rect>, scale: f32, (tw, th): (u32, u32)) -> Option<Scissor> {
-    let Some(clip) = clip else { return Some((0, 0, tw, th)) };
+    let Some(clip) = clip else {
+        return Some((0, 0, tw, th));
+    };
     let x0 = ((clip.x * scale).floor().max(0.) as u32).min(tw);
     let y0 = ((clip.y * scale).floor().max(0.) as u32).min(th);
     let x1 = (((clip.x + clip.w) * scale).ceil().max(0.) as u32).min(tw);
@@ -179,7 +212,13 @@ fn scissor_rect(clip: Option<Rect>, scale: f32, (tw, th): (u32, u32)) -> Option<
 
 /// Plans the two blur passes behind `bounds` (logical pixels) on a `target`-sized (device pixels) scene.
 /// `radius` is the gaussian's standard deviation in logical pixels. `None` when nothing is visible.
-fn plan_backdrop(bounds: Rect, clip: Option<Rect>, radius: f32, scale: f32, target: (u32, u32)) -> Option<BackdropPlan> {
+fn plan_backdrop(
+    bounds: Rect,
+    clip: Option<Rect>,
+    radius: f32,
+    scale: f32,
+    target: (u32, u32),
+) -> Option<BackdropPlan> {
     let (tw, th) = target;
     let (bx, by, bw, bh) = scissor_rect(Some(bounds), scale, target)?;
     let (cx, cy, cw, ch) = scissor_rect(clip, scale, target)?;
@@ -190,7 +229,10 @@ fn plan_backdrop(bounds: Rect, clip: Option<Rect>, radius: f32, scale: f32, targ
     }
 
     let sigma = (radius * scale).max(0.01);
-    let level = BLUR_LEVELS.iter().position(|&k| sigma / k as f32 <= BLUR_MAX_SIGMA).unwrap_or(BLUR_LEVELS.len() - 1);
+    let level = BLUR_LEVELS
+        .iter()
+        .position(|&k| sigma / k as f32 <= BLUR_MAX_SIGMA)
+        .unwrap_or(BLUR_LEVELS.len() - 1);
     let k = BLUR_LEVELS[level];
     let sigma_t = sigma / k as f32;
     let taps = (sigma_t * BLUR_SIGMAS).ceil().clamp(1., BLUR_MAX_TAPS);
@@ -202,7 +244,10 @@ fn plan_backdrop(bounds: Rect, clip: Option<Rect>, radius: f32, scale: f32, targ
     // the drawn area are empty, so without it the quad's edge pixels would blend with transparent black.
     let to_target = |x0: u32, y0: u32, x1: u32, y1: u32| -> Scissor {
         let (tx0, ty0) = ((x0 / k).saturating_sub(1), (y0 / k).saturating_sub(1));
-        let (tx1, ty1) = ((x1.div_ceil(k) + 2).min(dims.0), (y1.div_ceil(k) + 2).min(dims.1));
+        let (tx1, ty1) = (
+            (x1.div_ceil(k) + 2).min(dims.0),
+            (y1.div_ceil(k) + 2).min(dims.1),
+        );
         (tx0, ty0, tx1 - tx0, ty1 - ty0)
     };
     let tall = to_target(x0, y0.saturating_sub(margin), x1, (y1 + margin).min(th));
@@ -213,8 +258,18 @@ fn plan_backdrop(bounds: Rect, clip: Option<Rect>, radius: f32, scale: f32, targ
         blur_scissors: [tall, region],
         composite: (x0, y0, x1 - x0, y1 - y0),
         passes: [
-            BlurPass { step: [1. / dw, 0.], dims: [dw, dh], sigma: sigma_t, taps },
-            BlurPass { step: [0., 1. / dh], dims: [dw, dh], sigma: sigma_t, taps },
+            BlurPass {
+                step: [1. / dw, 0.],
+                dims: [dw, dh],
+                sigma: sigma_t,
+                taps,
+            },
+            BlurPass {
+                step: [0., 1. / dh],
+                dims: [dw, dh],
+                sigma: sigma_t,
+                taps,
+            },
         ],
     })
 }
@@ -303,7 +358,9 @@ impl Renderer {
         let scale_factor = window.scale_factor() as f32;
 
         let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(window).map_err(err("create surface"))?;
+        let surface = instance
+            .create_surface(window)
+            .map_err(err("create surface"))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 compatible_surface: Some(&surface),
@@ -334,7 +391,13 @@ impl Renderer {
                 .ok_or_else(|| Error("the surface cannot be transparent".into()))?;
         }
         surface.configure(&device, &config);
-        Ok(Self::from_parts(Some(surface), device, queue, config, scale_factor))
+        Ok(Self::from_parts(
+            Some(surface),
+            device,
+            queue,
+            config,
+            scale_factor,
+        ))
     }
 
     /// A renderer with no window or surface, for [`Renderer::render_to_image`]. The image is
@@ -343,8 +406,14 @@ impl Renderer {
     pub fn offscreen(size: (f32, f32), scale_factor: f32) -> Result<Self> {
         pollster::block_on(async {
             let instance = wgpu::Instance::default();
-            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions::default()).await.map_err(err("request adapter"))?;
-            let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor::default()).await.map_err(err("request device"))?;
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .map_err(err("request adapter"))?;
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor::default())
+                .await
+                .map_err(err("request device"))?;
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 // Non-sRGB like the window surface, so colors blend as authored.
@@ -362,7 +431,13 @@ impl Renderer {
         })
     }
 
-    fn from_parts(surface: Option<wgpu::Surface<'static>>, device: wgpu::Device, queue: wgpu::Queue, config: wgpu::SurfaceConfiguration, scale_factor: f32) -> Self {
+    fn from_parts(
+        surface: Option<wgpu::Surface<'static>>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        config: wgpu::SurfaceConfiguration,
+        scale_factor: f32,
+    ) -> Self {
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gyeol globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -385,7 +460,10 @@ impl Renderer {
         let globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gyeol globals group"),
             layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
         });
 
         let extras_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -393,11 +471,16 @@ impl Renderer {
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None },
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 count: None,
             }],
         });
-        let quad_pipeline = create_quad_pipeline(&device, config.format, &globals_layout, &extras_layout);
+        let quad_pipeline =
+            create_quad_pipeline(&device, config.format, &globals_layout, &extras_layout);
         let quad_instances = GrowBuffer::new(&device, wgpu::BufferUsages::VERTEX);
         let quad_extras = GrowBuffer::new(&device, wgpu::BufferUsages::STORAGE);
         let path_pipeline = create_path_pipeline(&device, config.format, &globals_layout);
@@ -405,8 +488,18 @@ impl Renderer {
         let text = TextSystem::new(&device, config.format, &globals_layout);
         let backdrop = create_backdrop_pipelines(&device, config.format, &globals_layout);
         #[cfg(feature = "svg")]
-        let icons = crate::icon_render::IconRenderer::new(&device, config.format, &globals_layout, &backdrop.tex_layout);
-        let images = crate::image_render::ImageRenderer::new(&device, config.format, &globals_layout, &backdrop.tex_layout);
+        let icons = crate::icon_render::IconRenderer::new(
+            &device,
+            config.format,
+            &globals_layout,
+            &backdrop.tex_layout,
+        );
+        let images = crate::image_render::ImageRenderer::new(
+            &device,
+            config.format,
+            &globals_layout,
+            &backdrop.tex_layout,
+        );
 
         Renderer {
             surface,
@@ -456,11 +549,18 @@ impl Renderer {
 
     /// The drawable area in logical pixels.
     pub fn logical_size(&self) -> (f32, f32) {
-        (self.config.width as f32 / self.scale_factor, self.config.height as f32 / self.scale_factor)
+        (
+            self.config.width as f32 / self.scale_factor,
+            self.config.height as f32 / self.scale_factor,
+        )
     }
 
     fn scissor(&self, clip: Option<Rect>) -> Option<Scissor> {
-        scissor_rect(clip, self.scale_factor, (self.config.width, self.config.height))
+        scissor_rect(
+            clip,
+            self.scale_factor,
+            (self.config.width, self.config.height),
+        )
     }
 
     pub fn render(&mut self, scene: &Scene, shaper: &mut Shaper) {
@@ -472,9 +572,12 @@ impl Renderer {
     /// Takes the next window frame to draw into. Do this before building the scene: when the window
     /// cannot show a frame (hidden, minimized, screen locked) there is no point laying anything out.
     pub fn acquire(&mut self) -> Acquired {
-        let Some(surface) = &self.surface else { return Acquired::Hidden };
+        let Some(surface) = &self.surface else {
+            return Acquired::Hidden;
+        };
         match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Acquired::Ready(frame),
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Acquired::Ready(frame),
             wgpu::CurrentSurfaceTexture::Occluded => Acquired::Hidden,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 surface.configure(&self.device, &self.config);
@@ -485,8 +588,15 @@ impl Renderer {
     }
 
     /// Draws `scene` into a frame from [`Renderer::acquire`] and shows it.
-    pub fn render_acquired(&mut self, frame: wgpu::SurfaceTexture, scene: &Scene, shaper: &mut Shaper) {
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+    pub fn render_acquired(
+        &mut self,
+        frame: wgpu::SurfaceTexture,
+        scene: &Scene,
+        shaper: &mut Shaper,
+    ) {
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
         self.render_to(scene, shaper, &view);
         self.queue.present(frame);
     }
@@ -497,7 +607,11 @@ impl Renderer {
         let (width, height) = (self.config.width, self.config.height);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gyeol snapshot"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -517,19 +631,35 @@ impl Renderer {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gyeol snapshot copy") });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gyeol snapshot copy"),
+            });
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(height) },
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
             },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
         self.queue.submit(Some(encoder.finish()));
         let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |result| result.expect("map snapshot buffer"));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("wait for the snapshot copy");
+        slice.map_async(wgpu::MapMode::Read, |result| {
+            result.expect("map snapshot buffer")
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("wait for the snapshot copy");
         let mapped = slice.get_mapped_range().expect("read the snapshot");
         let mut pixels = Vec::with_capacity((row * height) as usize);
         for rows in mapped.chunks(padded as usize) {
@@ -547,11 +677,25 @@ impl Renderer {
     /// Draws `scene` into `view`, a texture of the surface's size and format.
     fn render_to(&mut self, scene: &Scene, shaper: &mut Shaper, view: &wgpu::TextureView) {
         let (w, h) = self.logical_size();
-        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&Globals { viewport: [w, h], scale: self.scale_factor, _pad: 0. }));
+        self.queue.write_buffer(
+            &self.globals,
+            0,
+            bytemuck::bytes_of(&Globals {
+                viewport: [w, h],
+                scale: self.scale_factor,
+                _pad: 0.,
+            }),
+        );
 
         // Glyphs first (they may upload to the atlas), then walk the scene in painting order and group
         // neighbouring items of the same kind and clip into batches.
-        let glyph_ranges = self.text.prepare(shaper, &self.device, &self.queue, scene.texts(), self.scale_factor);
+        let glyph_ranges = self.text.prepare(
+            shaper,
+            &self.device,
+            &self.queue,
+            scene.texts(),
+            self.scale_factor,
+        );
         let mut quads: Vec<QuadInstance> = Vec::new();
         let mut extras: Vec<[f32; 4]> = Vec::new();
         let mut paths: Vec<PathVertex> = Vec::new();
@@ -567,19 +711,40 @@ impl Renderer {
                 Item::Quad(q) => {
                     // A turned quad's backdrop would need a turned blur region; it is drawn without the blur.
                     if let Some(blur) = q.backdrop_blur.filter(|_| q.transform.is_identity()) {
-                        let plan = plan_backdrop(q.bounds, q.clip, blur.radius, self.scale_factor, target_size);
+                        let plan = plan_backdrop(
+                            q.bounds,
+                            q.clip,
+                            blur.radius,
+                            self.scale_factor,
+                            target_size,
+                        );
                         if let Some(plan) = plan {
                             let at = backdrops.len() as u32;
                             backdrops.push((plan, quads.len() as u32));
-                            batches.push(Batch { kind: BatchKind::Backdrop, range: at..at + 1, clip: q.clip });
+                            batches.push(Batch {
+                                kind: BatchKind::Backdrop,
+                                range: at..at + 1,
+                                clip: q.clip,
+                            });
                         }
                     }
                     quads.push(QuadInstance::new(q, &mut extras));
-                    (BatchKind::Quads, quads.len() as u32 - 1..quads.len() as u32, q.clip)
+                    (
+                        BatchKind::Quads,
+                        quads.len() as u32 - 1..quads.len() as u32,
+                        q.clip,
+                    )
                 }
                 #[cfg(feature = "svg")]
                 Item::Icon(icon) => {
-                    let prepared = self.icons.prepare(&self.device, &self.queue, &self.backdrop.tex_layout, &self.backdrop.sampler, icon, self.scale_factor);
+                    let prepared = self.icons.prepare(
+                        &self.device,
+                        &self.queue,
+                        &self.backdrop.tex_layout,
+                        &self.backdrop.sampler,
+                        icon,
+                        self.scale_factor,
+                    );
                     match prepared {
                         Some(i) => (BatchKind::Icons, i..i + 1, icon.clip),
                         None => continue,
@@ -587,13 +752,22 @@ impl Renderer {
                 }
                 #[cfg(not(feature = "svg"))]
                 Item::Icon(_) => continue, // icons need the `svg` feature to be rasterized
-                Item::Image(image) => match self.images.prepare(&self.device, &self.queue, &self.backdrop.tex_layout, image) {
+                Item::Image(image) => match self.images.prepare(
+                    &self.device,
+                    &self.queue,
+                    &self.backdrop.tex_layout,
+                    image,
+                ) {
                     Some(i) => (BatchKind::Images, i..i + 1, image.clip),
                     None => continue,
                 },
                 Item::Text(t) => {
                     next_text += 1;
-                    (BatchKind::Glyphs, glyph_ranges[next_text - 1].clone(), t.clip)
+                    (
+                        BatchKind::Glyphs,
+                        glyph_ranges[next_text - 1].clone(),
+                        t.clip,
+                    )
                 }
                 Item::Path(path) => {
                     let start = paths.len() as u32;
@@ -605,26 +779,41 @@ impl Renderer {
                 continue;
             }
             match batches.last_mut() {
-                Some(last) if last.kind == kind && last.clip == clip && last.range.end == range.start => last.range.end = range.end,
+                Some(last)
+                    if last.kind == kind && last.clip == clip && last.range.end == range.start =>
+                {
+                    last.range.end = range.end
+                }
                 _ => batches.push(Batch { kind, range, clip }),
             }
         }
-        self.quad_instances.write(&self.device, &self.queue, bytemuck::cast_slice(&quads));
+        self.quad_instances
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&quads));
         #[cfg(feature = "svg")]
         self.icons.upload(&self.device, &self.queue);
         self.images.upload(&self.device, &self.queue);
         if extras.is_empty() {
             extras.push([0.; 4]); // a storage binding cannot be empty
         }
-        self.quad_extras.write(&self.device, &self.queue, bytemuck::cast_slice(&extras));
+        self.quad_extras
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&extras));
         self.extras_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gyeol extras group"),
             layout: &self.extras_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.quad_extras.buffer.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.quad_extras.buffer.as_entire_binding(),
+            }],
         }));
-        self.path_vertices.write(&self.device, &self.queue, bytemuck::cast_slice(&paths));
-        let blur_passes: Vec<BlurPass> = backdrops.iter().flat_map(|(plan, _)| plan.passes).collect();
-        self.backdrop.passes.write(&self.device, &self.queue, bytemuck::cast_slice(&blur_passes));
+        self.path_vertices
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&paths));
+        let blur_passes: Vec<BlurPass> =
+            backdrops.iter().flat_map(|(plan, _)| plan.passes).collect();
+        self.backdrop.passes.write(
+            &self.device,
+            &self.queue,
+            bytemuck::cast_slice(&blur_passes),
+        );
 
         // On a transparent surface the clear color is premultiplied so a translucent background shows the
         // desktop through; with no background it starts fully clear. An opaque surface is cleared as before.
@@ -634,10 +823,19 @@ impl Renderer {
             None => wgpu::Color::BLACK,
             Some(c) => {
                 let k = if transparent { c.a } else { 1. };
-                wgpu::Color { r: (c.r * k) as f64, g: (c.g * k) as f64, b: (c.b * k) as f64, a: c.a as f64 }
+                wgpu::Color {
+                    r: (c.r * k) as f64,
+                    g: (c.g * k) as f64,
+                    b: (c.b * k) as f64,
+                    a: c.a as f64,
+                }
             }
         };
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("gyeolui frame") });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gyeolui frame"),
+            });
         if backdrops.is_empty() {
             let mut pass = begin_pass(&mut encoder, view, wgpu::LoadOp::Clear(clear));
             self.draw_batches(&mut pass, &batches);
@@ -651,7 +849,10 @@ impl Renderer {
             let mut load = wgpu::LoadOp::Clear(clear);
             let mut next = 0;
             loop {
-                let end = batches[next..].iter().position(|b| b.kind == BatchKind::Backdrop).map_or(batches.len(), |p| next + p);
+                let end = batches[next..]
+                    .iter()
+                    .position(|b| b.kind == BatchKind::Backdrop)
+                    .map_or(batches.len(), |p| next + p);
                 {
                     let mut pass = begin_pass(&mut encoder, &offscreen.scene.view, load);
                     self.draw_batches(&mut pass, &batches[next..end]);
@@ -662,9 +863,14 @@ impl Renderer {
                 }
                 let at = batches[end].range.start as usize;
                 let (plan, quad) = &backdrops[at];
-                let set = offscreen.sets[plan.level].as_ref().expect("created for every planned level");
+                let set = offscreen.sets[plan.level]
+                    .as_ref()
+                    .expect("created for every planned level");
                 let first_pass = at as u32 * 2;
-                for (i, (source, into)) in [(&offscreen.scene, &set.a), (&set.a, &set.b)].into_iter().enumerate() {
+                for (i, (source, into)) in [(&offscreen.scene, &set.a), (&set.a, &set.b)]
+                    .into_iter()
+                    .enumerate()
+                {
                     let mut pass = begin_pass(&mut encoder, &into.view, wgpu::LoadOp::Load);
                     let (x, y, w, h) = plan.blur_scissors[i];
                     pass.set_scissor_rect(x, y, w, h);
@@ -687,7 +893,11 @@ impl Renderer {
                 drop(pass);
                 next = end + 1;
             }
-            let mut pass = begin_pass(&mut encoder, view, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT));
+            let mut pass = begin_pass(
+                &mut encoder,
+                view,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            );
             pass.set_pipeline(&self.backdrop.blit);
             pass.set_bind_group(0, &self.globals_group, &[]);
             pass.set_bind_group(1, &offscreen.scene.group, &[]);
@@ -698,7 +908,9 @@ impl Renderer {
 
     fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>, batches: &[Batch]) {
         for batch in batches {
-            let Some((x, y, cw, ch)) = self.scissor(batch.clip) else { continue };
+            let Some((x, y, cw, ch)) = self.scissor(batch.clip) else {
+                continue;
+            };
             pass.set_scissor_rect(x, y, cw, ch);
             match batch.kind {
                 BatchKind::Quads => {
@@ -708,7 +920,9 @@ impl Renderer {
                     pass.set_vertex_buffer(0, self.quad_instances.buffer.slice(..));
                     pass.draw(0..6, batch.range.clone());
                 }
-                BatchKind::Glyphs => self.text.draw(pass, &self.globals_group, batch.range.clone()),
+                BatchKind::Glyphs => self
+                    .text
+                    .draw(pass, &self.globals_group, batch.range.clone()),
                 BatchKind::Paths => {
                     pass.set_pipeline(&self.path_pipeline);
                     pass.set_bind_group(0, &self.globals_group, &[]);
@@ -716,8 +930,13 @@ impl Renderer {
                     pass.draw(batch.range.clone(), 0..1);
                 }
                 #[cfg(feature = "svg")]
-                BatchKind::Icons => self.icons.draw(pass, &self.globals_group, batch.range.clone()),
-                BatchKind::Images => self.images.draw(pass, &self.globals_group, batch.range.clone()),
+                BatchKind::Icons => self
+                    .icons
+                    .draw(pass, &self.globals_group, batch.range.clone()),
+                BatchKind::Images => {
+                    self.images
+                        .draw(pass, &self.globals_group, batch.range.clone())
+                }
                 BatchKind::Backdrop => {}
             }
         }
@@ -728,12 +947,23 @@ impl Renderer {
         let size = (self.config.width, self.config.height);
         if self.offscreen.as_ref().is_none_or(|o| o.size != size) {
             let scene = self.make_target(size.0, size.1);
-            self.offscreen = Some(Offscreen { size, scene, sets: [None, None, None, None] });
+            self.offscreen = Some(Offscreen {
+                size,
+                scene,
+                sets: [None, None, None, None],
+            });
         }
         for &level in levels {
-            if self.offscreen.as_ref().is_some_and(|o| o.sets[level].is_none()) {
+            if self
+                .offscreen
+                .as_ref()
+                .is_some_and(|o| o.sets[level].is_none())
+            {
                 let k = BLUR_LEVELS[level];
-                let set = BlurSet { a: self.make_target(size.0.div_ceil(k), size.1.div_ceil(k)), b: self.make_target(size.0.div_ceil(k), size.1.div_ceil(k)) };
+                let set = BlurSet {
+                    a: self.make_target(size.0.div_ceil(k), size.1.div_ceil(k)),
+                    b: self.make_target(size.0.div_ceil(k), size.1.div_ceil(k)),
+                };
                 self.offscreen.as_mut().expect("just created").sets[level] = Some(set);
             }
         }
@@ -742,7 +972,11 @@ impl Renderer {
     fn make_target(&self, width: u32, height: u32) -> Target {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gyeol offscreen"),
-            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -755,22 +989,35 @@ impl Renderer {
             label: Some("gyeol offscreen group"),
             layout: &self.backdrop.tex_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.backdrop.sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.backdrop.sampler),
+                },
             ],
         });
         Target { view, group }
     }
 }
 
-fn begin_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+fn begin_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &'a wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("gyeolui pass"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -779,7 +1026,11 @@ fn begin_pass<'a>(encoder: &'a mut wgpu::CommandEncoder, view: &'a wgpu::Texture
     })
 }
 
-fn create_backdrop_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout) -> BackdropPipelines {
+fn create_backdrop_pipelines(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    globals_layout: &wgpu::BindGroupLayout,
+) -> BackdropPipelines {
     let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("gyeol backdrop layout"),
         entries: &[
@@ -818,24 +1069,54 @@ fn create_backdrop_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat,
         bind_group_layouts: &[Some(globals_layout), Some(&tex_layout)],
         immediate_size: 0,
     });
-    let pass_attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32];
+    let pass_attributes =
+        wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32];
     // The composite only reads position, size, radii and the backdrop settings out of the quad instance.
     let quad_attributes = [
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: std::mem::offset_of!(QuadInstance, pos) as u64, shader_location: 0 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: std::mem::offset_of!(QuadInstance, size) as u64, shader_location: 1 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: std::mem::offset_of!(QuadInstance, radii) as u64, shader_location: 4 },
-        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x2, offset: std::mem::offset_of!(QuadInstance, backdrop) as u64, shader_location: 8 },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: std::mem::offset_of!(QuadInstance, pos) as u64,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: std::mem::offset_of!(QuadInstance, size) as u64,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: std::mem::offset_of!(QuadInstance, radii) as u64,
+            shader_location: 4,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: std::mem::offset_of!(QuadInstance, backdrop) as u64,
+            shader_location: 8,
+        },
     ];
-    let make = |label: &str, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], blend: Option<wgpu::BlendState>| {
+    let make = |label: &str,
+                vs: &str,
+                fs: &str,
+                buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                blend: Option<wgpu::BlendState>| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), compilation_options: Default::default(), buffers },
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers,
+            },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some(fs),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
@@ -854,14 +1135,36 @@ fn create_backdrop_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &quad_attributes,
     })];
-    let component = |src, dst| wgpu::BlendComponent { src_factor: src, dst_factor: dst, operation: wgpu::BlendOperation::Add };
+    let component = |src, dst| wgpu::BlendComponent {
+        src_factor: src,
+        dst_factor: dst,
+        operation: wgpu::BlendOperation::Add,
+    };
     let blend = |c: wgpu::BlendComponent| Some(wgpu::BlendState { color: c, alpha: c });
     use wgpu::BlendFactor::{One, OneMinusSrcAlpha, Zero};
     BackdropPipelines {
-        blur: make("gyeol blur pipeline", "vs_blur", "fs_blur", &pass_buffer, None),
+        blur: make(
+            "gyeol blur pipeline",
+            "vs_blur",
+            "fs_blur",
+            &pass_buffer,
+            None,
+        ),
         blit: make("gyeol blit pipeline", "vs_blit", "fs_blit", &[], None),
-        erase: make("gyeol backdrop erase pipeline", "vs_quad", "fs_erase", &quad_buffer, blend(component(Zero, OneMinusSrcAlpha))),
-        fill: make("gyeol backdrop fill pipeline", "vs_quad", "fs_fill", &quad_buffer, blend(component(One, One))),
+        erase: make(
+            "gyeol backdrop erase pipeline",
+            "vs_quad",
+            "fs_erase",
+            &quad_buffer,
+            blend(component(Zero, OneMinusSrcAlpha)),
+        ),
+        fill: make(
+            "gyeol backdrop fill pipeline",
+            "vs_quad",
+            "fs_fill",
+            &quad_buffer,
+            blend(component(One, One)),
+        ),
         passes: GrowBuffer::new(device, wgpu::BufferUsages::VERTEX),
         tex_layout,
         sampler,
@@ -882,7 +1185,13 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
             PathCommand::MoveTo(x, y) => at = Some((x, y)),
             PathCommand::LineTo(x, y) => {
                 if let Some(from) = at {
-                    push_segment(vertices, turn(from), turn((x, y)), width, path.color.to_array());
+                    push_segment(
+                        vertices,
+                        turn(from),
+                        turn((x, y)),
+                        width,
+                        path.color.to_array(),
+                    );
                 }
                 at = Some((x, y));
             }
@@ -894,7 +1203,13 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
                     for i in 1..=12 {
                         let t = i as f32 / 12.;
                         let point = cubic(from, (cx0, cy0), (cx1, cy1), (x, y), t);
-                        push_segment(vertices, turn(previous), turn(point), width, path.color.to_array());
+                        push_segment(
+                            vertices,
+                            turn(previous),
+                            turn(point),
+                            width,
+                            path.color.to_array(),
+                        );
                         previous = point;
                     }
                 }
@@ -914,7 +1229,13 @@ fn cubic(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), t: f32) -> 
     )
 }
 
-fn push_segment(vertices: &mut Vec<PathVertex>, a: (f32, f32), b: (f32, f32), width: f32, color: [f32; 4]) {
+fn push_segment(
+    vertices: &mut Vec<PathVertex>,
+    a: (f32, f32),
+    b: (f32, f32),
+    width: f32,
+    color: [f32; 4],
+) {
     let dx = b.0 - a.0;
     let dy = b.1 - a.1;
     let length = (dx * dx + dy * dy).sqrt();
@@ -924,10 +1245,22 @@ fn push_segment(vertices: &mut Vec<PathVertex>, a: (f32, f32), b: (f32, f32), wi
     let half = width / 2.;
     let nx = -dy / length * half;
     let ny = dx / length * half;
-    let a0 = PathVertex { pos: [a.0 + nx, a.1 + ny], color };
-    let a1 = PathVertex { pos: [a.0 - nx, a.1 - ny], color };
-    let b0 = PathVertex { pos: [b.0 + nx, b.1 + ny], color };
-    let b1 = PathVertex { pos: [b.0 - nx, b.1 - ny], color };
+    let a0 = PathVertex {
+        pos: [a.0 + nx, a.1 + ny],
+        color,
+    };
+    let a1 = PathVertex {
+        pos: [a.0 - nx, a.1 - ny],
+        color,
+    };
+    let b0 = PathVertex {
+        pos: [b.0 + nx, b.1 + ny],
+        color,
+    };
+    let b1 = PathVertex {
+        pos: [b.0 - nx, b.1 - ny],
+        color,
+    };
     vertices.extend([a0, a1, b1, a0, b1, b0]);
 }
 
@@ -1034,7 +1367,11 @@ mod tests {
 
     #[test]
     fn small_blurs_run_at_full_resolution_and_big_ones_are_downsampled() {
-        let level = |radius| plan_backdrop(Rect::new(100., 100., 200., 100.), None, radius, 1., SCREEN).unwrap().level;
+        let level = |radius| {
+            plan_backdrop(Rect::new(100., 100., 200., 100.), None, radius, 1., SCREEN)
+                .unwrap()
+                .level
+        };
         assert_eq!(level(4.), 0);
         assert_eq!(level(10.), 1, "sigma 10 is over the full-resolution limit");
         assert_eq!(level(24.), 2);
@@ -1047,17 +1384,31 @@ mod tests {
         let plan = plan_backdrop(bounds, None, 4., 1., SCREEN).unwrap();
         assert_eq!(plan.composite, (100, 100, 200, 100));
         // The horizontal pass also covers the rows the vertical pass reads: 3 sigma = 12px above and below.
-        assert_eq!(plan.blur_scissors[0], (99, 87, 203, 127), "with a texel of slack on each side");
+        assert_eq!(
+            plan.blur_scissors[0],
+            (99, 87, 203, 127),
+            "with a texel of slack on each side"
+        );
 
-        let clipped = plan_backdrop(bounds, Some(Rect::new(0., 0., 150., 150.)), 4., 1., SCREEN).unwrap();
+        let clipped =
+            plan_backdrop(bounds, Some(Rect::new(0., 0., 150., 150.)), 4., 1., SCREEN).unwrap();
         assert_eq!(clipped.composite, (100, 100, 50, 50));
-        assert_eq!(plan_backdrop(bounds, Some(Rect::new(500., 0., 10., 10.)), 4., 1., SCREEN), None, "clipped away");
-        assert_eq!(plan_backdrop(Rect::new(900., 0., 10., 10.), None, 4., 1., SCREEN), None, "off screen");
+        assert_eq!(
+            plan_backdrop(bounds, Some(Rect::new(500., 0., 10., 10.)), 4., 1., SCREEN),
+            None,
+            "clipped away"
+        );
+        assert_eq!(
+            plan_backdrop(Rect::new(900., 0., 10., 10.), None, 4., 1., SCREEN),
+            None,
+            "off screen"
+        );
     }
 
     #[test]
     fn the_blur_radius_scales_with_the_display_and_downsampling_keeps_taps_bounded() {
-        let plan = plan_backdrop(Rect::new(0., 0., 100., 100.), None, 24., 2., (1600, 1200)).unwrap();
+        let plan =
+            plan_backdrop(Rect::new(0., 0., 100., 100.), None, 24., 2., (1600, 1200)).unwrap();
         assert_eq!(plan.level, 3, "sigma 48 device pixels needs a /8 target");
         assert_eq!(plan.passes[0].sigma, 6.);
         assert_eq!(plan.passes[0].taps, 18.);
@@ -1068,30 +1419,63 @@ mod tests {
     fn a_gradient_layer_is_encoded_with_premultiplied_colors_and_resolved_geometry() {
         use crate::scene::Color;
         let clear_red = Color::hex(0xff0000).with_alpha(0.5);
-        let gradient = Gradient::linear(90.).stop(clear_red).stop(Color::TRANSPARENT);
+        let gradient = Gradient::linear(90.)
+            .stop(clear_red)
+            .stop(Color::TRANSPARENT);
         let mut out = Vec::new();
-        assert!(encode_gradient(&gradient, Rect::new(0., 0., 200., 100.), &mut out));
+        assert!(encode_gradient(
+            &gradient,
+            Rect::new(0., 0., 200., 100.),
+            &mut out
+        ));
         assert_eq!(out.len(), LAYER_VEC4S);
         assert_eq!(out[0], [0., 2., 0., 0.], "linear, two stops");
-        assert!((out[1][0] - 1.).abs() < 1e-6 && out[1][1].abs() < 1e-6 && (out[1][2] - 200.).abs() < 1e-3, "pointing right, as long as the width");
+        assert!(
+            (out[1][0] - 1.).abs() < 1e-6
+                && out[1][1].abs() < 1e-6
+                && (out[1][2] - 200.).abs() < 1e-3,
+            "pointing right, as long as the width"
+        );
         assert_eq!(&out[2][..2], &[0., 1.]);
         assert_eq!(out[4], [0.5, 0., 0., 0.5], "premultiplied");
         assert_eq!(out[5], [0.; 4]);
 
         out.clear();
-        let radial = Gradient::radial((0.25, 0.5), RadialSize::FarthestCorner).stop(Color::hex(0xffffff)).stop(Color::hex(0));
-        assert!(encode_gradient(&radial, Rect::new(0., 0., 200., 100.), &mut out));
+        let radial = Gradient::radial((0.25, 0.5), RadialSize::FarthestCorner)
+            .stop(Color::hex(0xffffff))
+            .stop(Color::hex(0));
+        assert!(encode_gradient(
+            &radial,
+            Rect::new(0., 0., 200., 100.),
+            &mut out
+        ));
         assert_eq!(out[0][0], 1.);
-        assert_eq!(&out[1][..2], &[-50., 0.], "center relative to the box's middle");
-        assert!((out[1][2] - 150f32.hypot(50.)).abs() < 1e-3, "farthest corner is the right one: {:?}", out[1]);
+        assert_eq!(
+            &out[1][..2],
+            &[-50., 0.],
+            "center relative to the box's middle"
+        );
+        assert!(
+            (out[1][2] - 150f32.hypot(50.)).abs() < 1e-3,
+            "farthest corner is the right one: {:?}",
+            out[1]
+        );
 
-        assert!(!encode_gradient(&Gradient::linear(0.), Rect::default(), &mut out), "no stops, no layer");
+        assert!(
+            !encode_gradient(&Gradient::linear(0.), Rect::default(), &mut out),
+            "no stops, no layer"
+        );
     }
 
     #[test]
     fn a_line_becomes_two_triangles() {
         let mut vertices = Vec::new();
-        tessellate_path(&Path::stroke(Color::hex(0xffffff), 2.).move_to(0., 0.).line_to(10., 0.), &mut vertices);
+        tessellate_path(
+            &Path::stroke(Color::hex(0xffffff), 2.)
+                .move_to(0., 0.)
+                .line_to(10., 0.),
+            &mut vertices,
+        );
         assert_eq!(vertices.len(), 6);
         assert_eq!(vertices[0].pos, [0., 1.]);
         assert_eq!(vertices[2].pos, [10., -1.]);
@@ -1100,7 +1484,12 @@ mod tests {
     #[test]
     fn a_cubic_is_flattened_into_segments() {
         let mut vertices = Vec::new();
-        tessellate_path(&Path::stroke(Color::hex(0xffffff), 2.).move_to(0., 0.).cubic_to(0., 10., 10., 10., 10., 0.), &mut vertices);
+        tessellate_path(
+            &Path::stroke(Color::hex(0xffffff), 2.)
+                .move_to(0., 0.)
+                .cubic_to(0., 10., 10., 10., 10., 0.),
+            &mut vertices,
+        );
         assert_eq!(vertices.len(), 12 * 6);
     }
 }

@@ -65,10 +65,18 @@ pub(crate) struct TextSystem {
 }
 
 impl TextSystem {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        globals_layout: &wgpu::BindGroupLayout,
+    ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("gyeol glyph atlas"),
-            size: wgpu::Extent3d { width: ATLAS_SIZE, height: ATLAS_SIZE, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: ATLAS_SIZE,
+                height: ATLAS_SIZE,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -108,8 +116,14 @@ impl TextSystem {
             label: Some("gyeol atlas group"),
             layout: &atlas_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
             ],
         });
 
@@ -156,7 +170,12 @@ impl TextSystem {
 
         TextSystem {
             swash: SwashCache::new(),
-            atlas: Atlas { texture, x: 0, y: 0, row_height: 0 },
+            atlas: Atlas {
+                texture,
+                x: 0,
+                y: 0,
+                row_height: 0,
+            },
             glyphs: HashMap::new(),
             pipeline,
             atlas_group,
@@ -179,19 +198,28 @@ impl TextSystem {
 
         for text in texts {
             let first = out.len() as u32;
-            let (buffer, font_system) = shaper.buffer_and_fonts_wrapped(&text.content, text.style, text.wrap_width);
+            let (buffer, font_system) =
+                shaper.buffer_and_fonts_wrapped(&text.content, text.style, text.wrap_width);
             for run in buffer.layout_runs() {
                 // The baseline sits on a whole device pixel so glyphs stay crisp.
                 let baseline = ((text.origin.1 + run.line_y) * scale).round();
                 for glyph in run.glyphs {
                     let physical = glyph.physical((text.origin.0 * scale, baseline), scale);
-                    let Some(slot) =
-                        slot_for(physical.cache_key, &mut self.glyphs, &mut self.swash, font_system, &mut self.atlas, queue)
-                    else {
+                    let Some(slot) = slot_for(
+                        physical.cache_key,
+                        &mut self.glyphs,
+                        &mut self.swash,
+                        font_system,
+                        &mut self.atlas,
+                        queue,
+                    ) else {
                         continue;
                     };
                     out.push(GlyphInstance {
-                        pos: [(physical.x + slot.left) as f32 / scale, (physical.y - slot.top) as f32 / scale],
+                        pos: [
+                            (physical.x + slot.left) as f32 / scale,
+                            (physical.y - slot.top) as f32 / scale,
+                        ],
                         size: [slot.size[0] / scale, slot.size[1] / scale],
                         uv_pos: slot.uv_pos,
                         uv_size: slot.uv_size,
@@ -203,12 +231,18 @@ impl TextSystem {
             ranges.push(first..out.len() as u32);
         }
 
-        self.instances.write(device, queue, bytemuck::cast_slice(&out));
+        self.instances
+            .write(device, queue, bytemuck::cast_slice(&out));
         ranges
     }
 
     /// Draws the glyph instances in `range` (as returned by [`TextSystem::prepare`]).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, globals: &wgpu::BindGroup, range: std::ops::Range<u32>) {
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        globals: &wgpu::BindGroup,
+        range: std::ops::Range<u32>,
+    ) {
         if range.is_empty() {
             return;
         }
@@ -233,32 +267,43 @@ fn slot_for(
     if let Some(slot) = glyphs.get(&key) {
         return *slot;
     }
-    let slot = swash.get_image(font_system, key).as_ref().and_then(|image| {
-        let (w, h) = (image.placement.width, image.placement.height);
-        if image.content != SwashContent::Mask || w == 0 || h == 0 {
-            return None;
-        }
-        let (x, y) = atlas.allocate(w, h)?;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &atlas.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &image.data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: Some(h) },
-            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        );
-        let s = ATLAS_SIZE as f32;
-        Some(GlyphSlot {
-            uv_pos: [x as f32 / s, y as f32 / s],
-            uv_size: [w as f32 / s, h as f32 / s],
-            size: [w as f32, h as f32],
-            left: image.placement.left,
-            top: image.placement.top,
-        })
-    });
+    let slot = swash
+        .get_image(font_system, key)
+        .as_ref()
+        .and_then(|image| {
+            let (w, h) = (image.placement.width, image.placement.height);
+            if image.content != SwashContent::Mask || w == 0 || h == 0 {
+                return None;
+            }
+            let (x, y) = atlas.allocate(w, h)?;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &atlas.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &image.data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let s = ATLAS_SIZE as f32;
+            Some(GlyphSlot {
+                uv_pos: [x as f32 / s, y as f32 / s],
+                uv_size: [w as f32 / s, h as f32 / s],
+                size: [w as f32, h as f32],
+                left: image.placement.left,
+                top: image.placement.top,
+            })
+        });
     glyphs.insert(key, slot);
     slot
 }

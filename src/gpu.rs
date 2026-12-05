@@ -20,7 +20,11 @@ pub(crate) struct GrowBuffer {
 impl GrowBuffer {
     pub fn new(device: &wgpu::Device, usage: wgpu::BufferUsages) -> Self {
         let capacity = 4096;
-        GrowBuffer { buffer: Self::alloc(device, capacity, usage), capacity, usage }
+        GrowBuffer {
+            buffer: Self::alloc(device, capacity, usage),
+            capacity,
+            usage,
+        }
     }
 
     fn alloc(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {

@@ -33,7 +33,12 @@ impl DisplayOptionsObserver {
         // observer is removed in `Drop`.
         unsafe {
             let center = NSWorkspace::sharedWorkspace().notificationCenter();
-            let token = center.addObserverForName_object_queue_usingBlock(Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None, None, &block);
+            let token = center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+                None,
+                &block,
+            );
             DisplayOptionsObserver { center, token }
         }
     }
@@ -52,7 +57,10 @@ mod tests {
 
     /// The system setting as `defaults` reports it; the key does not exist until the user changes it, which means off.
     fn defaults_value() -> bool {
-        let out = std::process::Command::new("defaults").args(["read", "com.apple.universalaccess", "reduceTransparency"]).output().expect("run defaults");
+        let out = std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceTransparency"])
+            .output()
+            .expect("run defaults");
         String::from_utf8_lossy(&out.stdout).trim() == "1"
     }
 

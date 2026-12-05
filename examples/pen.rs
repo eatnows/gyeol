@@ -4,7 +4,10 @@
 //!
 //!     cargo run --example pen
 //!     cargo run --example pen --features snapshot -- --snapshot out.png [scale]   # headless, synthetic stroke
-use gyeol::{div, run_view_with, text, Color, Cx, Element, Event, PointerKind, PointerSample, View, WindowOptions};
+use gyeol::{
+    Color, Cx, Element, Event, PointerKind, PointerSample, View, WindowOptions, div, run_view_with,
+    text,
+};
 
 const PAPER: Color = Color::hex(0xfbfaf7);
 const INK: Color = Color::hex(0x14202b);
@@ -33,13 +36,21 @@ impl Pen {
     /// stroke stays continuous.
     fn add(&mut self, pos: (f32, f32), pressure: f32, kind: PointerKind) {
         let radius = (MIN_DOT + pressure * (MAX_DOT - MIN_DOT)) / 2.;
-        let dot = Dot { pos, radius, eraser: kind == PointerKind::Eraser };
+        let dot = Dot {
+            pos,
+            radius,
+            eraser: kind == PointerKind::Eraser,
+        };
         if let Some(prev) = self.last.filter(|p| p.eraser == dot.eraser) {
             let (dx, dy) = (pos.0 - prev.pos.0, pos.1 - prev.pos.1);
             let steps = (dx.hypot(dy) / (radius.min(prev.radius).max(1.) * 0.6)).floor() as usize;
             for i in 1..steps {
                 let t = i as f32 / steps as f32;
-                self.dots.push(Dot { pos: (prev.pos.0 + dx * t, prev.pos.1 + dy * t), radius: prev.radius + (radius - prev.radius) * t, eraser: dot.eraser });
+                self.dots.push(Dot {
+                    pos: (prev.pos.0 + dx * t, prev.pos.1 + dy * t),
+                    radius: prev.radius + (radius - prev.radius) * t,
+                    eraser: dot.eraser,
+                });
             }
         }
         self.dots.push(dot);
@@ -96,12 +107,19 @@ impl View for Pen {
                 "{:?}   pressure {:.2}   tilt {}   samples/event {}",
                 s.kind,
                 s.pressure,
-                s.tilt.map_or("-".to_string(), |(x, y)| format!("{x:+.2}, {y:+.2}")),
+                s.tilt
+                    .map_or("-".to_string(), |(x, y)| format!("{x:+.2}, {y:+.2}")),
                 self.samples_in_event
             ),
             None => "draw here with a pen or the mouse".to_string(),
         };
-        canvas.child(div().absolute().left(16.).top(12.).child(text(readout).text_size(14.).text_color(DIM)))
+        canvas.child(
+            div()
+                .absolute()
+                .left(16.)
+                .top(12.)
+                .child(text(readout).text_size(14.).text_color(DIM)),
+        )
     }
 
     fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -117,7 +135,14 @@ impl View for Pen {
 }
 
 fn sample_of(e: &gyeol::MouseEvent) -> PointerSample {
-    PointerSample { pos: e.pos, pressure: e.pressure, tilt: e.tilt, rotation: None, kind: e.pointer, time: 0. }
+    PointerSample {
+        pos: e.pos,
+        pressure: e.pressure,
+        tilt: e.tilt,
+        rotation: None,
+        kind: e.pointer,
+        time: 0.,
+    }
 }
 
 fn main() {
@@ -126,13 +151,16 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let (Some("--snapshot"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
             let scale = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.);
-            let image = gyeol::snapshot::view(synthetic_stroke(), (520., 260.), scale).expect("render the snapshot");
+            let image = gyeol::snapshot::view(synthetic_stroke(), (520., 260.), scale)
+                .expect("render the snapshot");
             image.save_png(path).expect("save the png");
             println!("wrote {path} ({}x{})", image.width, image.height);
             return;
         }
     }
-    let options = WindowOptions::new("gyeol pen").size(900., 600.).raw_pointer_samples(true);
+    let options = WindowOptions::new("gyeol pen")
+        .size(900., 600.)
+        .raw_pointer_samples(true);
     if let Err(e) = run_view_with(options, Pen::default()) {
         eprintln!("error: {e}");
         std::process::exit(1);
@@ -145,11 +173,22 @@ fn synthetic_stroke() -> Pen {
     let mut pen = Pen::default();
     for i in 0..=120 {
         let t = i as f32 / 120.;
-        pen.add((40. + t * 440., 130. + (t * std::f32::consts::TAU).sin() * 50.), (t * std::f32::consts::PI).sin(), PointerKind::Pen);
+        pen.add(
+            (
+                40. + t * 440.,
+                130. + (t * std::f32::consts::TAU).sin() * 50.,
+            ),
+            (t * std::f32::consts::PI).sin(),
+            PointerKind::Pen,
+        );
     }
     pen.last = None;
     for i in 0..=20 {
-        pen.add((260. + i as f32 * 1.2, 70. + i as f32 * 6.), 0.9, PointerKind::Eraser);
+        pen.add(
+            (260. + i as f32 * 1.2, 70. + i as f32 * 6.),
+            0.9,
+            PointerKind::Eraser,
+        );
     }
     pen.latest = Some(PointerSample::pen((480., 130.), 0.).tilt(0.35, -0.2));
     pen.samples_in_event = 6;
@@ -165,14 +204,23 @@ mod tests {
     fn dot_size_follows_pressure_and_every_sample_counts() {
         let mut h = TestHost::new(Pen::default(), (400., 300.));
         h.pen_down(PointerSample::pen((50., 50.), 0.1));
-        let burst: Vec<_> = (1..=4).map(|i| PointerSample::pen((50. + i as f32 * 10., 50.), 0.1 + i as f32 * 0.2)).collect();
+        let burst: Vec<_> = (1..=4)
+            .map(|i| PointerSample::pen((50. + i as f32 * 10., 50.), 0.1 + i as f32 * 0.2))
+            .collect();
         h.pen_move(burst);
         h.pen_up((90., 50.));
         let dots = &h.state().dots;
-        assert!(dots.len() >= 5, "one dot per sample at least: {}", dots.len());
+        assert!(
+            dots.len() >= 5,
+            "one dot per sample at least: {}",
+            dots.len()
+        );
         let first = dots.first().unwrap().radius;
         let last = dots.last().unwrap().radius;
-        assert!(last > first * 3., "pressure 0.9 draws a much bigger dot than 0.1: {first} vs {last}");
+        assert!(
+            last > first * 3.,
+            "pressure 0.9 draws a much bigger dot than 0.1: {first} vs {last}"
+        );
         assert_eq!(h.state().samples_in_event, 4);
         assert_eq!(h.state().latest.map(|s| s.kind), Some(PointerKind::Pen));
     }
@@ -187,6 +235,9 @@ mod tests {
         m.mouse_down((20., 20.));
         m.mouse_move((60., 20.));
         m.mouse_up((60., 20.));
-        assert!(!m.state().dots.is_empty() && m.state().dots.iter().all(|d| !d.eraser && d.radius > 5.), "a mouse is pressure 1: big dots");
+        assert!(
+            !m.state().dots.is_empty() && m.state().dots.iter().all(|d| !d.eraser && d.radius > 5.),
+            "a mouse is pressure 1: big dots"
+        );
     }
 }

@@ -4,8 +4,8 @@
 //! `viewBox`. The `svg` cargo feature adds [`IconData::parse`], which reads the usual icon-set subset of
 //! SVG (Lucide, Feather, Material, Phosphor, ...); see its docs for what is supported.
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 use crate::scene::{Color, Rect};
@@ -96,7 +96,11 @@ impl PartialEq for IconData {
 
 impl IconData {
     pub fn new(view_box: Rect, shapes: Vec<IconShape>) -> IconData {
-        IconData { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), view_box, shapes }
+        IconData {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            view_box,
+            shapes,
+        }
     }
 
     /// A number that is unique to this icon, for renderers' caches.
@@ -121,7 +125,13 @@ pub struct Icon {
 
 impl Icon {
     pub fn new(data: Arc<IconData>, bounds: Rect, color: Color) -> Icon {
-        Icon { data, bounds, color, clip: None, transform: crate::scene::Transform::IDENTITY }
+        Icon {
+            data,
+            bounds,
+            color,
+            clip: None,
+            transform: crate::scene::Transform::IDENTITY,
+        }
     }
 
     pub fn transformed(mut self, transform: crate::scene::Transform) -> Icon {

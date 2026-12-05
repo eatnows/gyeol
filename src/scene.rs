@@ -14,7 +14,12 @@ pub struct Color {
 }
 
 impl Color {
-    pub const TRANSPARENT: Color = Color { r: 0., g: 0., b: 0., a: 0. };
+    pub const TRANSPARENT: Color = Color {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.,
+    };
 
     /// `0xRRGGBB`, fully opaque.
     pub const fn hex(rgb: u32) -> Color {
@@ -32,7 +37,10 @@ impl Color {
 
     /// This color with its alpha multiplied by `factor` (`0.0..=1.0`).
     pub fn faded(self, factor: f32) -> Color {
-        Color { a: self.a * factor, ..self }
+        Color {
+            a: self.a * factor,
+            ..self
+        }
     }
 
     /// This color with its saturation multiplied by `amount` (CSS `saturate()`: 1 keeps it, 0 is gray).
@@ -102,7 +110,12 @@ impl Default for Transform {
 }
 
 impl Transform {
-    pub const IDENTITY: Transform = Transform { a: 1., b: 0., tx: 0., ty: 0. };
+    pub const IDENTITY: Transform = Transform {
+        a: 1.,
+        b: 0.,
+        tx: 0.,
+        ty: 0.,
+    };
 
     /// Turns clockwise by `degrees` (y grows downwards, like CSS `rotate()`) about `pivot`.
     pub fn rotation(degrees: f32, pivot: (f32, f32)) -> Transform {
@@ -116,14 +129,23 @@ impl Transform {
 
     /// Shifts by `(x, y)`.
     pub fn translation(x: f32, y: f32) -> Transform {
-        Transform { tx: x, ty: y, ..Transform::IDENTITY }
+        Transform {
+            tx: x,
+            ty: y,
+            ..Transform::IDENTITY
+        }
     }
 
     /// Scales by `factor`, then turns clockwise by `degrees`, both about `pivot`.
     pub fn about(degrees: f32, factor: f32, pivot: (f32, f32)) -> Transform {
         let (sin, cos) = degrees.to_radians().sin_cos();
         let (a, b) = (factor * cos, factor * sin);
-        Transform { a, b, tx: pivot.0 - (a * pivot.0 - b * pivot.1), ty: pivot.1 - (b * pivot.0 + a * pivot.1) }
+        Transform {
+            a,
+            b,
+            tx: pivot.0 - (a * pivot.0 - b * pivot.1),
+            ty: pivot.1 - (b * pivot.0 + a * pivot.1),
+        }
     }
 
     pub fn is_identity(&self) -> bool {
@@ -136,7 +158,10 @@ impl Transform {
     }
 
     pub fn apply(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        (self.a * x - self.b * y + self.tx, self.b * x + self.a * y + self.ty)
+        (
+            self.a * x - self.b * y + self.tx,
+            self.b * x + self.a * y + self.ty,
+        )
     }
 
     /// Where a point that was drawn at `pos` came from: the inverse of [`Transform::apply`]. A
@@ -144,13 +169,21 @@ impl Transform {
     pub fn unapply(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let (dx, dy) = (x - self.tx, y - self.ty);
         let norm = (self.a * self.a + self.b * self.b).max(f32::MIN_POSITIVE);
-        ((self.a * dx + self.b * dy) / norm, (-self.b * dx + self.a * dy) / norm)
+        (
+            (self.a * dx + self.b * dy) / norm,
+            (-self.b * dx + self.a * dy) / norm,
+        )
     }
 
     /// The transform that applies `inner` first, then `self`.
     pub fn then_after(&self, inner: &Transform) -> Transform {
         let (tx, ty) = self.apply((inner.tx, inner.ty));
-        Transform { a: self.a * inner.a - self.b * inner.b, b: self.b * inner.a + self.a * inner.b, tx, ty }
+        Transform {
+            a: self.a * inner.a - self.b * inner.b,
+            b: self.b * inner.a + self.a * inner.b,
+            tx,
+            ty,
+        }
     }
 
     pub(crate) fn to_array(self) -> [f32; 4] {
@@ -173,7 +206,10 @@ pub struct Capped<T: Copy + Default, const N: usize> {
 
 impl<T: Copy + Default, const N: usize> Default for Capped<T, N> {
     fn default() -> Self {
-        Capped { items: [T::default(); N], len: 0 }
+        Capped {
+            items: [T::default(); N],
+            len: 0,
+        }
     }
 }
 
@@ -256,7 +292,10 @@ pub enum GradientKind {
     Linear { angle: f32 },
     /// CSS `radial-gradient(<size> at <x> <y>, ...)`: `center` is the position as fractions of the box
     /// (`(0.12, 0.1)` is `at 12% 10%`, `(0.5, 0.5)` the middle).
-    Radial { center: (f32, f32), size: RadialSize },
+    Radial {
+        center: (f32, f32),
+        size: RadialSize,
+    },
 }
 
 impl Default for GradientKind {
@@ -284,12 +323,18 @@ pub struct Gradient {
 impl Gradient {
     /// A linear gradient at `angle` degrees (0 up, 90 right, 180 down), with no stops yet.
     pub fn linear(angle: f32) -> Gradient {
-        Gradient { kind: GradientKind::Linear { angle }, stops: Capped::default() }
+        Gradient {
+            kind: GradientKind::Linear { angle },
+            stops: Capped::default(),
+        }
     }
 
     /// A radial gradient centered at `center` (fractions of the box), with no stops yet.
     pub fn radial(center: (f32, f32), size: RadialSize) -> Gradient {
-        Gradient { kind: GradientKind::Radial { center, size }, stops: Capped::default() }
+        Gradient {
+            kind: GradientKind::Radial { center, size },
+            stops: Capped::default(),
+        }
     }
 
     /// This gradient with every stop's alpha multiplied by `factor`.
@@ -311,13 +356,19 @@ impl Gradient {
     /// Adds a stop whose position is worked out by CSS: the first is at 0, the last at 1, and stops
     /// without a position are spread evenly between their neighbours.
     pub fn stop(mut self, color: Color) -> Gradient {
-        self.stops.push(GradientStop { color, position: None });
+        self.stops.push(GradientStop {
+            color,
+            position: None,
+        });
         self
     }
 
     /// Adds a stop at `position` (`0.0..=1.0`, i.e. `70%` is `0.7`).
     pub fn stop_at(mut self, color: Color, position: f32) -> Gradient {
-        self.stops.push(GradientStop { color, position: Some(position) });
+        self.stops.push(GradientStop {
+            color,
+            position: Some(position),
+        });
         self
     }
 
@@ -326,7 +377,10 @@ impl Gradient {
     /// spread evenly between the stops around them.
     pub fn resolved_stops(&self) -> Vec<(f32, Color)> {
         let stops = self.stops.as_slice();
-        let mut at: Vec<Option<f32>> = stops.iter().map(|s| s.position.map(|p| p.clamp(0., 1.))).collect();
+        let mut at: Vec<Option<f32>> = stops
+            .iter()
+            .map(|s| s.position.map(|p| p.clamp(0., 1.)))
+            .collect();
         if let Some(first) = at.first_mut() {
             first.get_or_insert(0.);
         }
@@ -345,14 +399,20 @@ impl Gradient {
                 continue;
             }
             let start = i - 1;
-            let end = (i..at.len()).find(|&j| at[j].is_some()).expect("the last stop has a position");
+            let end = (i..at.len())
+                .find(|&j| at[j].is_some())
+                .expect("the last stop has a position");
             let (from, to) = (at[start].expect("set"), at[end].expect("set"));
             for (k, slot) in at[start + 1..end].iter_mut().enumerate() {
                 *slot = Some(from + (to - from) * (k + 1) as f32 / (end - start) as f32);
             }
             i = end;
         }
-        stops.iter().zip(at).map(|(s, p)| (p.expect("every position is resolved"), s.color)).collect()
+        stops
+            .iter()
+            .zip(at)
+            .map(|(s, p)| (p.expect("every position is resolved"), s.color))
+            .collect()
     }
 }
 
@@ -387,7 +447,12 @@ impl Shadow {
 
     /// `box-shadow: x y blur spread color`.
     pub fn new(x: f32, y: f32, blur: f32, spread: f32, color: Color) -> Shadow {
-        Shadow { offset: (x, y), blur, spread, color }
+        Shadow {
+            offset: (x, y),
+            blur,
+            spread,
+            color,
+        }
     }
 }
 
@@ -434,7 +499,20 @@ pub struct Quad {
 
 impl Quad {
     pub fn new(bounds: Rect, background: Color) -> Quad {
-        Quad { bounds, background, gradients: Capped::default(), shadows: Capped::default(), inset_shadows: Capped::default(), backdrop_blur: None, border_color: Color::TRANSPARENT, border_width: 0., border_widths: [0.; 4], corner_radii: [0.; 4], clip: None, transform: Transform::IDENTITY }
+        Quad {
+            bounds,
+            background,
+            gradients: Capped::default(),
+            shadows: Capped::default(),
+            inset_shadows: Capped::default(),
+            backdrop_blur: None,
+            border_color: Color::TRANSPARENT,
+            border_width: 0.,
+            border_widths: [0.; 4],
+            corner_radii: [0.; 4],
+            clip: None,
+            transform: Transform::IDENTITY,
+        }
     }
 
     pub fn transformed(mut self, transform: Transform) -> Quad {
@@ -474,7 +552,8 @@ impl Quad {
     pub fn gradient(mut self, angle: f32, from: Color, to: Color) -> Quad {
         self.background = Color::TRANSPARENT;
         self.gradients.clear();
-        self.gradients.push(Gradient::linear(angle).stop(from).stop(to));
+        self.gradients
+            .push(Gradient::linear(angle).stop(from).stop(to));
         self
     }
 
@@ -536,8 +615,21 @@ pub struct Text {
 }
 
 impl Text {
-    pub fn new(origin: (f32, f32), content: impl Into<String>, style: impl Into<TextStyle>, color: Color) -> Text {
-        Text { origin, content: content.into(), style: style.into(), color, clip: None, wrap_width: None, transform: Transform::IDENTITY }
+    pub fn new(
+        origin: (f32, f32),
+        content: impl Into<String>,
+        style: impl Into<TextStyle>,
+        color: Color,
+    ) -> Text {
+        Text {
+            origin,
+            content: content.into(),
+            style: style.into(),
+            color,
+            clip: None,
+            wrap_width: None,
+            transform: Transform::IDENTITY,
+        }
     }
 
     /// Wraps the text at `width` logical pixels (see [`Shaper::wrapped_size`](crate::Shaper::wrapped_size)).
@@ -580,7 +672,13 @@ pub struct Path {
 
 impl Path {
     pub fn stroke(color: Color, width: f32) -> Path {
-        Path { commands: Vec::new(), color, width, clip: None, transform: Transform::IDENTITY }
+        Path {
+            commands: Vec::new(),
+            color,
+            width,
+            clip: None,
+            transform: Transform::IDENTITY,
+        }
     }
 
     pub fn move_to(mut self, x: f32, y: f32) -> Self {
@@ -594,7 +692,8 @@ impl Path {
     }
 
     pub fn cubic_to(mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) -> Self {
-        self.commands.push(PathCommand::CubicTo(cx0, cy0, cx1, cy1, x, y));
+        self.commands
+            .push(PathCommand::CubicTo(cx0, cy0, cx1, cy1, x, y));
         self
     }
 
@@ -670,23 +769,41 @@ impl Scene {
     }
 
     pub fn quads(&self) -> impl Iterator<Item = &Quad> {
-        self.items.iter().filter_map(|i| if let Item::Quad(q) = i { Some(q) } else { None })
+        self.items
+            .iter()
+            .filter_map(|i| if let Item::Quad(q) = i { Some(q) } else { None })
     }
 
     pub fn texts(&self) -> impl Iterator<Item = &Text> {
-        self.items.iter().filter_map(|i| if let Item::Text(t) = i { Some(t) } else { None })
+        self.items
+            .iter()
+            .filter_map(|i| if let Item::Text(t) = i { Some(t) } else { None })
     }
 
     pub fn icons(&self) -> impl Iterator<Item = &crate::icon::Icon> {
-        self.items.iter().filter_map(|i| if let Item::Icon(icon) = i { Some(icon) } else { None })
+        self.items.iter().filter_map(|i| {
+            if let Item::Icon(icon) = i {
+                Some(icon)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn images(&self) -> impl Iterator<Item = &crate::image::ImageDraw> {
-        self.items.iter().filter_map(|i| if let Item::Image(image) = i { Some(image) } else { None })
+        self.items.iter().filter_map(|i| {
+            if let Item::Image(image) = i {
+                Some(image)
+            } else {
+                None
+            }
+        })
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
-        self.items.iter().filter_map(|i| if let Item::Path(p) = i { Some(p) } else { None })
+        self.items
+            .iter()
+            .filter_map(|i| if let Item::Path(p) = i { Some(p) } else { None })
     }
 }
 
@@ -696,17 +813,34 @@ mod tests {
 
     #[test]
     fn a_rotation_turns_clockwise_about_its_pivot_and_composes() {
-        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+        let close =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
         let quarter = Transform::rotation(90., (10., 10.));
-        assert!(close(quarter.apply((20., 10.)), (10., 20.)), "y grows down, so 90 degrees takes right to down");
-        assert!(close(quarter.apply((10., 10.)), (10., 10.)), "the pivot stays");
+        assert!(
+            close(quarter.apply((20., 10.)), (10., 20.)),
+            "y grows down, so 90 degrees takes right to down"
+        );
+        assert!(
+            close(quarter.apply((10., 10.)), (10., 10.)),
+            "the pivot stays"
+        );
         assert!(close(quarter.unapply(quarter.apply((3., 7.))), (3., 7.)));
         assert!(Transform::rotation(0., (5., 5.)).is_identity());
-        let (outer, inner) = (Transform::rotation(30., (0., 0.)), Transform::rotation(45., (10., 4.)));
+        let (outer, inner) = (
+            Transform::rotation(30., (0., 0.)),
+            Transform::rotation(45., (10., 4.)),
+        );
         let both = outer.then_after(&inner);
-        assert!(close(both.apply((7., 2.)), outer.apply(inner.apply((7., 2.)))));
-        let undone = Transform::rotation(-45., (3., 3.)).then_after(&Transform::rotation(45., (3., 3.)));
-        assert!(close(undone.apply((9., 1.)), (9., 1.)), "opposite turns cancel");
+        assert!(close(
+            both.apply((7., 2.)),
+            outer.apply(inner.apply((7., 2.)))
+        ));
+        let undone =
+            Transform::rotation(-45., (3., 3.)).then_after(&Transform::rotation(45., (3., 3.)));
+        assert!(
+            close(undone.apply((9., 1.)), (9., 1.)),
+            "opposite turns cancel"
+        );
     }
 
     #[test]
@@ -723,22 +857,37 @@ mod tests {
         let black = Color::hex(0).with_alpha(0.3);
         let quad = Quad::new(Rect::new(0., 0., 10., 10.), black);
         assert!(quad.shadows.is_empty());
-        assert_eq!(quad.shadowed(0., 8., 24., black).shadows.as_slice(), &[Shadow::new(0., 8., 24., 0., black)]);
+        assert_eq!(
+            quad.shadowed(0., 8., 24., black).shadows.as_slice(),
+            &[Shadow::new(0., 8., 24., 0., black)]
+        );
     }
 
     #[test]
     fn a_quad_inset_shadow_is_separate_from_the_outer_shadow() {
         let white = Color::hex(0xffffff).with_alpha(0.6);
         let quad = Quad::new(Rect::new(0., 0., 10., 10.), white).inset_shadowed(0., 1., 0., white);
-        assert_eq!(quad.inset_shadows.as_slice(), &[Shadow::new(0., 1., 0., 0., white)]);
+        assert_eq!(
+            quad.inset_shadows.as_slice(),
+            &[Shadow::new(0., 1., 0., 0., white)]
+        );
         assert!(quad.shadows.is_empty());
     }
 
     #[test]
     fn a_quad_backdrop_blur_is_recorded_and_defaults_to_none() {
-        let quad = Quad::new(Rect::new(0., 0., 10., 10.), Color::hex(0xffffff).with_alpha(0.3));
+        let quad = Quad::new(
+            Rect::new(0., 0., 10., 10.),
+            Color::hex(0xffffff).with_alpha(0.3),
+        );
         assert_eq!(quad.backdrop_blur, None);
-        assert_eq!(quad.backdrop_blurred(24., 1.9).backdrop_blur, Some(BackdropBlur { radius: 24., saturate: 1.9 }));
+        assert_eq!(
+            quad.backdrop_blurred(24., 1.9).backdrop_blur,
+            Some(BackdropBlur {
+                radius: 24.,
+                saturate: 1.9
+            })
+        );
     }
 
     fn positions(g: &Gradient) -> Vec<f32> {
@@ -748,17 +897,49 @@ mod tests {
     #[test]
     fn missing_stop_positions_are_spread_evenly_like_css() {
         let c = Color::hex(0xffffff);
-        assert_eq!(positions(&Gradient::linear(0.).stop(c).stop(c)), vec![0., 1.]);
-        assert_eq!(positions(&Gradient::linear(0.).stop(c).stop(c).stop(c)), vec![0., 0.5, 1.]);
-        assert_eq!(positions(&Gradient::linear(0.).stop(c).stop(c).stop(c).stop(c).stop(c)), vec![0., 0.25, 0.5, 0.75, 1.]);
+        assert_eq!(
+            positions(&Gradient::linear(0.).stop(c).stop(c)),
+            vec![0., 1.]
+        );
+        assert_eq!(
+            positions(&Gradient::linear(0.).stop(c).stop(c).stop(c)),
+            vec![0., 0.5, 1.]
+        );
+        assert_eq!(
+            positions(&Gradient::linear(0.).stop(c).stop(c).stop(c).stop(c).stop(c)),
+            vec![0., 0.25, 0.5, 0.75, 1.]
+        );
         // linear-gradient(c, c 20%, c, c 80%, c): the unpositioned one in the middle sits halfway.
-        let g = Gradient::linear(0.).stop(c).stop_at(c, 0.2).stop(c).stop_at(c, 0.8).stop(c);
+        let g = Gradient::linear(0.)
+            .stop(c)
+            .stop_at(c, 0.2)
+            .stop(c)
+            .stop_at(c, 0.8)
+            .stop(c);
         let p = positions(&g);
-        assert!([0., 0.2, 0.5, 0.8, 1.].iter().zip(&p).all(|(a, b)| (a - b).abs() < 1e-6), "{p:?}");
+        assert!(
+            [0., 0.2, 0.5, 0.8, 1.]
+                .iter()
+                .zip(&p)
+                .all(|(a, b)| (a - b).abs() < 1e-6),
+            "{p:?}"
+        );
         // A position behind its predecessor is pushed up to it, and out-of-range ones are clamped.
-        assert_eq!(positions(&Gradient::linear(0.).stop_at(c, 0.6).stop_at(c, 0.2).stop_at(c, 3.)), vec![0.6, 0.6, 1.]);
+        assert_eq!(
+            positions(
+                &Gradient::linear(0.)
+                    .stop_at(c, 0.6)
+                    .stop_at(c, 0.2)
+                    .stop_at(c, 3.)
+            ),
+            vec![0.6, 0.6, 1.]
+        );
         assert!(Gradient::linear(0.).resolved_stops().is_empty());
-        assert_eq!(positions(&Gradient::linear(0.).stop(c)), vec![0.], "a single stop is a flat color");
+        assert_eq!(
+            positions(&Gradient::linear(0.).stop(c)),
+            vec![0.],
+            "a single stop is a flat color"
+        );
     }
 
     #[test]
@@ -775,7 +956,11 @@ mod tests {
         }
         assert_eq!(quad.gradients.len(), MAX_GRADIENT_LAYERS);
         let layered = quad.gradient(90., c, c);
-        assert_eq!(layered.gradients.len(), 1, "the old two-stop call replaces the layers");
+        assert_eq!(
+            layered.gradients.len(),
+            1,
+            "the old two-stop call replaces the layers"
+        );
     }
 
     #[test]
@@ -784,9 +969,12 @@ mod tests {
             .move_to(1., 2.)
             .cubic_to(3., 4., 5., 6., 7., 8.)
             .translated(10., 20.);
-        assert_eq!(path.commands, vec![
-            PathCommand::MoveTo(11., 22.),
-            PathCommand::CubicTo(13., 24., 15., 26., 17., 28.),
-        ]);
+        assert_eq!(
+            path.commands,
+            vec![
+                PathCommand::MoveTo(11., 22.),
+                PathCommand::CubicTo(13., 24., 15., 26., 17., 28.),
+            ]
+        );
     }
 }
