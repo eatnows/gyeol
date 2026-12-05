@@ -28,6 +28,17 @@ Use [Conventional Commits](https://www.conventionalcommits.org). The PR title be
 
 Mark breaking changes with `!` in the PR title. A `BREAKING CHANGE:` footer in the PR body is dropped on squash-merge and is not seen.
 
+## AI-assisted contributions
+
+If you use an AI tool at any point in a contribution, disclose each tool with a
+`Co-authored-by: Name <email>` trailer in the PR description and in the final
+squash commit message. Use the name and email specified by the tool provider;
+for Codex, use `Codex <codex@openai.com>`. If no address is specified for a
+tool, identify it by name and use an address under the reserved `.invalid`
+domain. Such an address documents attribution but does not link a GitHub
+account. Check the squash commit message before merging:
+PR description trailers are not automatically preserved.
+
 ## Releases
 
 Releases are automated by [release-please](https://github.com/googleapis/release-please). After merges to `main` it keeps one release PR open that bumps `Cargo.toml` and updates `CHANGELOG.md`. A maintainer merges that PR when ready; this tags `vX.Y.Z` and publishes the GitHub Release. Do not edit the version or `CHANGELOG.md` by hand.
