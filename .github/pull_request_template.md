@@ -1,4 +1,4 @@
-<!-- Open PRs against `dev`. See CONTRIBUTING.md for the branch flow. -->
+<!-- PR title must follow Conventional Commits, e.g. `feat: add Style::opacity` or `fix: clamp scroll offset`. See CONTRIBUTING.md. -->
 
 ## Summary
 <!-- What does this change, and why? -->
