@@ -159,8 +159,22 @@ pub struct Style {
     pub cursor: Cursor,
     /// Clockwise rotation in degrees about the element's center; see [`Element::rotate`].
     pub rotate: f32,
-    /// Eases changes of `rotate` over this long; see [`Element::rotate_transition`].
-    pub rotate_transition: Option<std::time::Duration>,
+    /// Uniform scale about the center, 1 for none; see [`Element::scale`].
+    pub scale: f32,
+    /// Shift of the painted element in pixels; see [`Element::translate`].
+    pub translate: (f32, f32),
+    /// Eases changes of the rotation, scale and translation over this long; see [`Element::transform_transition`].
+    pub transform_transition: Option<std::time::Duration>,
+    /// Multiplies the color saturation of this element's paint and its descendants'; see [`Element::saturate`].
+    pub saturate: f32,
+    /// Paint overrides while the pointer is pressed on the element (or a descendant) and still over it.
+    pub pressed: HoverStyle,
+    /// Paint overrides while the element has keyboard focus that was reached with the keyboard.
+    pub focus_visible: HoverStyle,
+    /// Ignores the pointer (and keyboard focus) for this element and its descendants.
+    pub disabled: bool,
+    /// A stop for Tab / Shift+Tab; see [`Element::focusable`].
+    pub focusable: bool,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     /// Color of the scroll thumb drawn while the content overflows; none draws no thumb.
@@ -217,7 +231,14 @@ impl Default for Style {
             text_wrap: false,
             cursor: Cursor::Default,
             rotate: 0.,
-            rotate_transition: None,
+            scale: 1.,
+            translate: (0., 0.),
+            transform_transition: None,
+            saturate: 1.,
+            pressed: HoverStyle::default(),
+            focus_visible: HoverStyle::default(),
+            disabled: false,
+            focusable: false,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             scrollbar: None,
@@ -242,6 +263,10 @@ pub struct HoverStyle {
     pub opacity: Option<f32>,
     /// The text color of the element's text and icons, and of descendants that do not set their own.
     pub text_color: Option<Color>,
+    /// Replaces the element's own [`Element::scale`].
+    pub scale: Option<f32>,
+    /// Replaces the element's own [`Element::translate`].
+    pub translate: Option<(f32, f32)>,
 }
 
 impl HoverStyle {
@@ -280,6 +305,18 @@ impl HoverStyle {
 
     pub fn text_color(mut self, color: Color) -> Self {
         self.text_color = Some(color);
+        self
+    }
+
+    /// Scales the element about its center while this style applies (CSS `transform: scale(..)`).
+    pub fn scale(mut self, factor: f32) -> Self {
+        self.scale = Some(factor);
+        self
+    }
+
+    /// Shifts the painted element by `(x, y)` pixels while this style applies.
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.translate = Some((x, y));
         self
     }
 }
@@ -932,8 +969,78 @@ impl<S> Element<S> {
     /// `transition: transform .15s`), smoothly from wherever the turn currently is. Needs
     /// [`Element::id`] so the element is recognised from frame to frame; without an id the turn changes
     /// at once. Frames are requested on their own while it moves.
-    pub fn rotate_transition(mut self, duration: std::time::Duration) -> Self {
-        self.style.rotate_transition = Some(duration);
+    pub fn rotate_transition(self, duration: std::time::Duration) -> Self {
+        self.transform_transition(duration)
+    }
+
+    /// Scales the element's paint about its center by `factor` (CSS `transform: scale(..)`); layout is
+    /// unaffected. Composes with [`Element::rotate`] and [`Element::translate`], and has the same limits
+    /// as rotation (axis-aligned clipping, no backdrop blur). The style given to
+    /// [`Element::hover`], [`Element::pressed`] or [`Element::focus_visible`] may override it.
+    pub fn scale(mut self, factor: f32) -> Self {
+        self.style.scale = factor;
+        self
+    }
+
+    /// Shifts the element's paint by `(x, y)` pixels (CSS `translate`), in the parent's units, so it is
+    /// not scaled by this element's own [`Element::scale`]. Layout and the flow are unaffected.
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.style.translate = (x, y);
+        self
+    }
+
+    /// Eases changes of rotation, scale and translation (from [`Element::rotate`], [`Element::scale`],
+    /// [`Element::translate`] or a state style such as [`Element::pressed`]) over `duration`, smoothly
+    /// from wherever they currently are (CSS `transition: transform .08s`). Needs [`Element::id`] so the
+    /// element is recognised from frame to frame; without an id the change is instant. Frames are
+    /// requested on their own while it moves.
+    pub fn transform_transition(mut self, duration: std::time::Duration) -> Self {
+        self.style.transform_transition = Some(duration);
+        self
+    }
+
+    /// Multiplies the color saturation of everything this element and its descendants paint (CSS
+    /// `filter: saturate(..)`): 1 changes nothing, 0 is grayscale. Applied to each color (backgrounds,
+    /// gradients, borders, shadows, text, icons, paths) rather than to the rendered result, which looks
+    /// the same for saturations up to 1 except that **images are not affected**. Nested values multiply.
+    pub fn saturate(mut self, amount: f32) -> Self {
+        self.style.saturate = amount.max(0.);
+        self
+    }
+
+    /// Paint overrides while a mouse button is pressed on this element (or a descendant) and the
+    /// pointer is still over it (CSS `:active`). They win over [`Element::hover`] and
+    /// [`Element::focus_visible`]; release the button or move off the element and they end.
+    pub fn pressed(mut self, style: impl FnOnce(HoverStyle) -> HoverStyle) -> Self {
+        self.style.pressed = style(self.style.pressed);
+        self
+    }
+
+    /// Paint overrides while this element has keyboard focus that Tab or Shift+Tab moved there (CSS
+    /// `:focus-visible`: clicking with the mouse does not show them). They win over [`Element::hover`].
+    /// Needs [`Element::focusable`].
+    pub fn focus_visible(mut self, style: impl FnOnce(HoverStyle) -> HoverStyle) -> Self {
+        self.style.focus_visible = style(self.style.focus_visible);
+        self
+    }
+
+    /// Makes the element a Tab / Shift+Tab stop, in tree order. While it has focus, Enter and Space
+    /// call its [`Element::on_click`]. Clicking it focuses it without showing [`Element::focus_visible`];
+    /// clicking anything else clears focus. Focus is remembered by [`Element::id`] (without one, by the
+    /// element's position among the focusable ones), so give stops ids when the tree changes. Key events
+    /// still reach [`View::event`](crate::View::event), so an app that also has text fields decides
+    /// for itself who owns Tab.
+    pub fn focusable(mut self) -> Self {
+        self.style.focusable = true;
+        self
+    }
+
+    /// Ignores the pointer and keyboard focus on this element and its descendants while `disabled`
+    /// (CSS `pointer-events: none`): no hover, pressed, click, press, drag, scroll or cursor, and no
+    /// Tab stop. The pointer sees what is behind it instead. The element still paints, so style the
+    /// disabled look yourself (for example with [`Element::opacity`] and [`Element::saturate`]).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.style.disabled = disabled;
         self
     }
 }

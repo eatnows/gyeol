@@ -529,6 +529,15 @@ mod tests {
     }
 
     #[test]
+    fn a_scaled_quad_shrinks_about_its_pivot() {
+        let mut scene = Scene::default();
+        scene.push_quad(Quad::new(Rect::new(10., 10., 20., 20.), Color::hex(0xff0000)).transformed(crate::Transform::scaling(0.5, (20., 20.))));
+        let Some(image) = render(&scene, (40., 40.), 1., solid(0xffffff)) else { return };
+        assert_eq!(image.pixel(16, 16), [255, 0, 0, 255], "inside the shrunk square (15..25)");
+        assert_eq!(image.pixel(12, 12), [255, 255, 255, 255], "where the full-size corner used to be");
+    }
+
+    #[test]
     fn borders_can_differ_per_side() {
         let red = Color::hex(0xff0000);
         let mut scene = Scene::default();

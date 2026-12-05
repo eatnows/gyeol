@@ -29,7 +29,7 @@ struct QuadInstance {
     pad: f32,
     /// `[blur radius, saturate]`; only read when the quad has a backdrop blur.
     backdrop: [f32; 2],
-    /// `[cos, sin, tx, ty]` of the quad's [`Transform`](crate::Transform).
+    /// `[a, b, tx, ty]` of the quad's [`Transform`](crate::Transform).
     transform: [f32; 4],
 }
 
@@ -876,12 +876,13 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
     }
     let mut at = None;
     let turn = |p| path.transform.apply(p);
+    let width = path.width * path.transform.scale_factor();
     for command in &path.commands {
         match *command {
             PathCommand::MoveTo(x, y) => at = Some((x, y)),
             PathCommand::LineTo(x, y) => {
                 if let Some(from) = at {
-                    push_segment(vertices, turn(from), turn((x, y)), path.width, path.color.to_array());
+                    push_segment(vertices, turn(from), turn((x, y)), width, path.color.to_array());
                 }
                 at = Some((x, y));
             }
@@ -893,7 +894,7 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
                     for i in 1..=12 {
                         let t = i as f32 / 12.;
                         let point = cubic(from, (cx0, cy0), (cx1, cy1), (x, y), t);
-                        push_segment(vertices, turn(previous), turn(point), path.width, path.color.to_array());
+                        push_segment(vertices, turn(previous), turn(point), width, path.color.to_array());
                         previous = point;
                     }
                 }

@@ -35,6 +35,22 @@ impl Color {
         Color { a: self.a * factor, ..self }
     }
 
+    /// This color with its saturation multiplied by `amount` (CSS `saturate()`: 1 keeps it, 0 is gray).
+    pub fn saturated(self, amount: f32) -> Color {
+        if amount == 1. {
+            return self;
+        }
+        let s = amount;
+        let Color { r, g, b, a } = self;
+        let mix = |x: f32, y: f32, z: f32| (x * r + y * g + z * b).clamp(0., 1.);
+        Color {
+            r: mix(0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s),
+            g: mix(0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s),
+            b: mix(0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s),
+            a,
+        }
+    }
+
     pub(crate) fn to_array(self) -> [f32; 4] {
         [self.r, self.g, self.b, self.a]
     }
@@ -68,12 +84,13 @@ impl Rect {
     }
 }
 
-/// A rotation about some point, as the rigid map `p -> R p + t` (no scaling or skew). Items carry one
-/// to be drawn turned; [`Transform::IDENTITY`] draws them where they are.
+/// A turn, uniform scale and shift as one map `p -> M p + t`, where `M` is `[[a, -b], [b, a]]` (so
+/// `a = scale * cos`, `b = scale * sin`; no skew or mirroring). Items carry one to be drawn moved;
+/// [`Transform::IDENTITY`] draws them where they are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
-    pub cos: f32,
-    pub sin: f32,
+    pub a: f32,
+    pub b: f32,
     pub tx: f32,
     pub ty: f32,
 }
@@ -85,36 +102,59 @@ impl Default for Transform {
 }
 
 impl Transform {
-    pub const IDENTITY: Transform = Transform { cos: 1., sin: 0., tx: 0., ty: 0. };
+    pub const IDENTITY: Transform = Transform { a: 1., b: 0., tx: 0., ty: 0. };
 
     /// Turns clockwise by `degrees` (y grows downwards, like CSS `rotate()`) about `pivot`.
     pub fn rotation(degrees: f32, pivot: (f32, f32)) -> Transform {
+        Transform::about(degrees, 1., pivot)
+    }
+
+    /// Scales by `factor` about `pivot` (CSS `scale()` with the default transform origin).
+    pub fn scaling(factor: f32, pivot: (f32, f32)) -> Transform {
+        Transform::about(0., factor, pivot)
+    }
+
+    /// Shifts by `(x, y)`.
+    pub fn translation(x: f32, y: f32) -> Transform {
+        Transform { tx: x, ty: y, ..Transform::IDENTITY }
+    }
+
+    /// Scales by `factor`, then turns clockwise by `degrees`, both about `pivot`.
+    pub fn about(degrees: f32, factor: f32, pivot: (f32, f32)) -> Transform {
         let (sin, cos) = degrees.to_radians().sin_cos();
-        Transform { cos, sin, tx: pivot.0 - (cos * pivot.0 - sin * pivot.1), ty: pivot.1 - (sin * pivot.0 + cos * pivot.1) }
+        let (a, b) = (factor * cos, factor * sin);
+        Transform { a, b, tx: pivot.0 - (a * pivot.0 - b * pivot.1), ty: pivot.1 - (b * pivot.0 + a * pivot.1) }
     }
 
     pub fn is_identity(&self) -> bool {
         *self == Transform::IDENTITY
     }
 
-    pub fn apply(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        (self.cos * x - self.sin * y + self.tx, self.sin * x + self.cos * y + self.ty)
+    /// How much lengths grow (1 for a pure turn or shift).
+    pub fn scale_factor(&self) -> f32 {
+        self.a.hypot(self.b)
     }
 
-    /// Where a point that was drawn at `pos` came from: the inverse of [`Transform::apply`].
+    pub fn apply(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        (self.a * x - self.b * y + self.tx, self.b * x + self.a * y + self.ty)
+    }
+
+    /// Where a point that was drawn at `pos` came from: the inverse of [`Transform::apply`]. A
+    /// transform that squashes everything to a point maps every position to the origin.
     pub fn unapply(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let (dx, dy) = (x - self.tx, y - self.ty);
-        (self.cos * dx + self.sin * dy, -self.sin * dx + self.cos * dy)
+        let norm = (self.a * self.a + self.b * self.b).max(f32::MIN_POSITIVE);
+        ((self.a * dx + self.b * dy) / norm, (-self.b * dx + self.a * dy) / norm)
     }
 
     /// The transform that applies `inner` first, then `self`.
     pub fn then_after(&self, inner: &Transform) -> Transform {
         let (tx, ty) = self.apply((inner.tx, inner.ty));
-        Transform { cos: self.cos * inner.cos - self.sin * inner.sin, sin: self.sin * inner.cos + self.cos * inner.sin, tx, ty }
+        Transform { a: self.a * inner.a - self.b * inner.b, b: self.b * inner.a + self.a * inner.b, tx, ty }
     }
 
     pub(crate) fn to_array(self) -> [f32; 4] {
-        [self.cos, self.sin, self.tx, self.ty]
+        [self.a, self.b, self.tx, self.ty]
     }
 }
 
@@ -260,6 +300,14 @@ impl Gradient {
         self
     }
 
+    /// This gradient with every stop's saturation multiplied by `amount`.
+    pub fn saturated(mut self, amount: f32) -> Gradient {
+        for stop in self.stops.iter_mut() {
+            stop.color = stop.color.saturated(amount);
+        }
+        self
+    }
+
     /// Adds a stop whose position is worked out by CSS: the first is at 0, the last at 1, and stops
     /// without a position are spread evenly between their neighbours.
     pub fn stop(mut self, color: Color) -> Gradient {
@@ -328,6 +376,12 @@ impl Shadow {
     /// This shadow with its color's alpha multiplied by `factor`.
     pub fn faded(mut self, factor: f32) -> Shadow {
         self.color = self.color.faded(factor);
+        self
+    }
+
+    /// This shadow with its color's saturation multiplied by `amount`.
+    pub fn saturated(mut self, amount: f32) -> Shadow {
+        self.color = self.color.saturated(amount);
         self
     }
 

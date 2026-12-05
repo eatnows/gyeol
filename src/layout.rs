@@ -34,21 +34,51 @@ struct TextLeaf {
     wrap: bool,
 }
 
-/// An eased `rotate` change in flight for one element.
-pub(crate) struct RotateAnim {
-    from: f32,
-    to: f32,
+/// What turns, scales and shifts an element: `[rotation in degrees, scale, translate x, translate y]`.
+type Pose = [f32; 4];
+
+/// An eased change of an element's pose in flight.
+pub(crate) struct TransformAnim {
+    from: Pose,
+    to: Pose,
     start: Instant,
 }
 
-/// Rotations being eased, kept across frames by element id.
-pub(crate) type RotateStore = HashMap<ElementId, RotateAnim>;
+/// Poses being eased, kept across frames by element id.
+pub(crate) type TransformStore = HashMap<ElementId, TransformAnim>;
 
-impl RotateAnim {
-    fn value(&self, now: Instant, duration: Duration) -> f32 {
+impl TransformAnim {
+    fn value(&self, now: Instant, duration: Duration) -> Pose {
         let t = (now.saturating_duration_since(self.start).as_secs_f32() / duration.as_secs_f32().max(f32::EPSILON)).min(1.);
-        self.from + (self.to - self.from) * t * t * (3. - 2. * t) // smoothstep: eases in and out
+        let eased = t * t * (3. - 2. * t); // smoothstep: eases in and out
+        std::array::from_fn(|k| self.from[k] + (self.to[k] - self.from[k]) * eased)
     }
+}
+
+/// The transform of an element with this pose and layout box: scale and turn about the center, then shift.
+fn pose_transform([angle, scale, tx, ty]: Pose, bounds: Rect) -> Transform {
+    let pivot = (bounds.x + bounds.w / 2., bounds.y + bounds.h / 2.);
+    Transform::translation(tx, ty).then_after(&Transform::about(angle, scale, pivot))
+}
+
+/// What the pointer and keyboard are doing, for the states an element can be in.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Interaction {
+    pub mouse: (f32, f32),
+    /// Where the left button went down, while it is still down.
+    pub press: Option<(f32, f32)>,
+    /// The element whose `focus_visible` style applies.
+    pub focus_ring: Option<ElementId>,
+}
+
+/// The state styles that apply to `node`, most important first: pressed, keyboard focus, hover.
+fn layers<S>(node: &Node<S>, [pressed, focused, hovered]: [bool; 3]) -> [Option<&HoverStyle>; 3] {
+    [pressed.then_some(&node.pressed), focused.then_some(&node.focus_visible), hovered.then_some(&node.hover)]
+}
+
+/// The first of `layers` (most important first) that sets a value.
+fn first<T>(layers: &[Option<&HoverStyle>], pick: impl Fn(&HoverStyle) -> Option<T>) -> Option<T> {
+    layers.iter().flatten().find_map(|h| pick(h))
 }
 
 /// One laid-out element, in paint order (parents before their children).
@@ -69,7 +99,17 @@ pub(crate) struct Node<S> {
     border_color: Color,
     radii: [f32; 4],
     rotate: f32,
-    rotate_transition: Option<Duration>,
+    scale: f32,
+    translate: (f32, f32),
+    transform_transition: Option<Duration>,
+    saturate: f32,
+    pressed: HoverStyle,
+    focus_visible: HoverStyle,
+    /// This element or an ancestor is disabled.
+    disabled: bool,
+    /// Tab stop identity, for focusable elements that are not disabled.
+    focus_key: Option<ElementId>,
+    focusable: bool,
     /// How this element and its ancestors turn it, from layout space to the screen.
     transform: Transform,
     text: Option<(String, TextStyle, Color)>,
@@ -135,8 +175,23 @@ impl<S> Laid<S> {
         self.order.iter().rev().copied().find(|&i| {
             let n = &self.nodes[i];
             // Bounds are in layout space, so look where a turned element's point came from; clips are on screen.
-            n.bounds.contains(n.transform.unapply(pos)) && n.clip.is_none_or(|c| c.contains(pos))
+            !n.disabled && n.bounds.contains(n.transform.unapply(pos)) && n.clip.is_none_or(|c| c.contains(pos))
         })
+    }
+
+    /// The Tab stops in tree order.
+    pub fn focus_order(&self) -> Vec<ElementId> {
+        self.nodes.iter().filter_map(|n| n.focus_key).collect()
+    }
+
+    /// The Tab stop a press at `pos` lands on: the frontmost focusable element under it or an ancestor.
+    pub fn focus_target(&self, pos: (f32, f32)) -> Option<ElementId> {
+        self.chain(self.topmost_at(pos)).find_map(|i| self.nodes[i].focus_key)
+    }
+
+    /// The click handler of the Tab stop `key`, if it is in this frame and has one.
+    pub fn focus_click(&self, key: ElementId) -> Option<&Handler<S>> {
+        self.nodes.iter().find(|n| n.focus_key == Some(key)).and_then(|n| n.on_click.as_ref())
     }
 
     /// `index` and all its ancestors.
@@ -250,23 +305,24 @@ pub(crate) fn layout_and_paint<S>(
     shaper: &mut Shaper,
     scroll: &mut ScrollStore,
 ) -> (Laid<S>, Scene) {
-    let (laid, scene, _) = layout_and_paint_at(root, size, mouse, background, shaper, scroll, &mut RotateStore::new(), Instant::now());
+    let (laid, scene, _) = layout_and_paint_at(root, size, Interaction { mouse, ..Default::default() }, background, shaper, scroll, &mut TransformStore::new(), Instant::now());
     (laid, scene)
 }
 
 /// Lays `root` out in a `size` window and paints it at time `now`, marking elements under `mouse` as
-/// hovered. Also says whether an eased rotation is still moving, so another frame is due.
+/// hovered. Also says whether an eased transform is still moving, so another frame is due.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn layout_and_paint_at<S>(
     root: Element<S>,
     size: (f32, f32),
-    mouse: (f32, f32),
+    interaction: Interaction,
     background: Color,
     shaper: &mut Shaper,
     scroll: &mut ScrollStore,
-    rotations: &mut RotateStore,
+    rotations: &mut TransformStore,
     now: Instant,
 ) -> (Laid<S>, Scene, bool) {
+    let Interaction { mouse, press, focus_ring } = interaction;
     let mut animating = false;
     let mut seen: Vec<ElementId> = Vec::new();
     let mut tree: TaffyTree<TextLeaf> = TaffyTree::new();
@@ -319,18 +375,9 @@ pub(crate) fn layout_and_paint_at<S>(
             scroll.insert(k, clamped);
             clamped
         });
-        // The turn: eased towards `rotate` when the element has an id and a transition, about its center.
-        let mut angle = nodes[i].rotate;
-        if let (Some(duration), Some(id)) = (nodes[i].rotate_transition, nodes[i].id) {
-            seen.push(id);
-            let anim = rotations.entry(id).or_insert(RotateAnim { from: angle, to: angle, start: now });
-            if anim.to != angle {
-                *anim = RotateAnim { from: anim.value(now, duration), to: angle, start: now };
-            }
-            angle = anim.value(now, duration);
-            animating |= now < anim.start + duration && anim.from != anim.to;
-        }
-        let own = if angle == 0. { Transform::IDENTITY } else { Transform::rotation(angle, (bounds.x + bounds.w / 2., bounds.y + bounds.h / 2.)) };
+        // The element's own turn, scale and shift as styled; hover, pressed and animation refine it below,
+        // once the pointer's target is known.
+        let own = pose_transform([nodes[i].rotate, nodes[i].scale, nodes[i].translate.0, nodes[i].translate.1], bounds);
         let transform = nodes[i].parent.map_or(own, |p| nodes[p].transform.then_after(&own));
         let [bt, br, bb, bl] = nodes[i].border_widths;
         let inner = Rect::new(bounds.x + bl, bounds.y + bt, (bounds.w - bl - br).max(0.), (bounds.h - bt - bb).max(0.));
@@ -346,8 +393,6 @@ pub(crate) fn layout_and_paint_at<S>(
         // A turned element cannot clip with an axis-aligned rectangle, so its content is not cut off.
         node.child_clip = if node.clips() && node.transform.is_identity() { Some(parent_clip.map_or(inner, |c| c.intersect(&inner))) } else { parent_clip };
     }
-
-    rotations.retain(|id, _| seen.contains(id));
 
     // Where each element's subtree ends, so scroll thumbs can be painted on top of it.
     let mut end: Vec<usize> = (0..nodes.len()).map(|i| i + 1).collect();
@@ -365,13 +410,44 @@ pub(crate) fn layout_and_paint_at<S>(
     }
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by_key(|&i| layer[i]);
-    let laid = Laid { nodes, order };
+    // Tab stops: elements that are not disabled; without an id, the n-th stop stands for itself.
+    for (stop, node) in nodes.iter_mut().filter(|n| n.focusable && !n.disabled).enumerate() {
+        node.focus_key = Some(node.id.unwrap_or(ElementId::new(("gyeol-focusable", stop))));
+    }
+    let mut laid = Laid { nodes, order };
     let hovered: Vec<usize> = laid.chain(laid.topmost_at(mouse)).collect();
-    // The text color of node `i`: the nearest hovered ancestor-or-self that overrides it on hover, unless
-    // an element between them sets its own color; otherwise the color it inherited when built.
+    // Pressed: the press landed on this element or a descendant, and the pointer is still over it.
+    let pressed: Vec<usize> = press.map(|p| laid.chain(laid.topmost_at(p)).filter(|i| hovered.contains(i)).collect()).unwrap_or_default();
+    // Which states each element is in: pressed, keyboard-focused, hovered.
+    let states: Vec<[bool; 3]> = (0..laid.nodes.len())
+        .map(|i| [pressed.contains(&i), focus_ring.is_some() && laid.nodes[i].focus_key == focus_ring, hovered.contains(&i)])
+        .collect();
+    // The poses the states ask for, eased when the element has an id and a transition.
+    let poses: Vec<Pose> = laid.nodes.iter().zip(&states).map(|(node, st)| {
+        let l = layers(node, *st);
+        let translate = first(&l, |h| h.translate).unwrap_or(node.translate);
+        [node.rotate, first(&l, |h| h.scale).unwrap_or(node.scale), translate.0, translate.1]
+    }).collect();
+    for (i, mut pose) in poses.into_iter().enumerate() {
+        if let (Some(duration), Some(id)) = (laid.nodes[i].transform_transition, laid.nodes[i].id) {
+            seen.push(id);
+            let anim = rotations.entry(id).or_insert(TransformAnim { from: pose, to: pose, start: now });
+            if anim.to != pose {
+                *anim = TransformAnim { from: anim.value(now, duration), to: pose, start: now };
+            }
+            pose = anim.value(now, duration);
+            animating |= now < anim.start + duration && anim.from != anim.to;
+        }
+        let own = pose_transform(pose, laid.nodes[i].bounds);
+        laid.nodes[i].transform = laid.nodes[i].parent.map_or(own, |p| laid.nodes[p].transform.then_after(&own));
+    }
+    rotations.retain(|id, _| seen.contains(id));
+    let laid = laid;
+    // The text color of node `i`: the nearest ancestor-or-self whose state overrides it, unless an
+    // element between them sets its own color; otherwise the color it inherited when built.
     let text_color = |i: usize, inherited: Color| {
         for a in laid.chain(Some(i)) {
-            if let Some(color) = hovered.contains(&a).then(|| laid.nodes[a].hover.text_color).flatten() {
+            if let Some(color) = first(&layers(&laid.nodes[a], states[a]), |h| h.text_color) {
                 return color;
             }
             if laid.nodes[a].explicit_text_color {
@@ -380,11 +456,13 @@ pub(crate) fn layout_and_paint_at<S>(
         }
         inherited
     };
-    // Each element's opacity times its ancestors' (parents come first), honoring hover overrides.
+    // Each element's opacity and saturation times its ancestors' (parents come first), honoring state overrides.
     let mut fade = vec![1f32; laid.nodes.len()];
+    let mut sat = vec![1f32; laid.nodes.len()];
     for (i, node) in laid.nodes.iter().enumerate() {
-        let own = if hovered.contains(&i) { node.hover.opacity.unwrap_or(node.opacity) } else { node.opacity };
+        let own = first(&layers(node, states[i]), |h| h.opacity).unwrap_or(node.opacity);
         fade[i] = node.parent.map_or(1., |p| fade[p]) * own;
+        sat[i] = node.parent.map_or(1., |p| sat[p]) * node.saturate;
     }
     let mut scene = Scene { background: Some(background), ..Default::default() };
     let mut thumbs: Vec<(usize, Quad)> = Vec::new();
@@ -401,24 +479,22 @@ pub(crate) fn layout_and_paint_at<S>(
         while thumbs.last().is_some_and(|(at, _)| *at <= i) {
             scene.push_quad(thumbs.pop().expect("checked").1);
         }
-        // Hover overrides (the pointer is over this element or a descendant) replace the normal paint.
-        let hover = hovered.contains(&i).then_some(&node.hover);
-        let fill = match hover {
-            Some(h) => h.background.or(node.hover_background).or(node.background),
-            None => node.background,
-        };
-        let gradients = hover.and_then(|h| h.gradients).unwrap_or(node.gradients);
-        let shadows = hover.and_then(|h| h.shadows).unwrap_or(node.shadows);
-        let inset_shadows = hover.and_then(|h| h.inset_shadows).unwrap_or(node.inset_shadows);
-        let border_color = hover.and_then(|h| h.border_color).unwrap_or(node.border_color);
+        // State overrides (pressed, keyboard focus, hover) replace the normal paint, most important first.
+        let l = layers(node, states[i]);
+        let fill = first(&l, |h| h.background).or(states[i][2].then_some(node.hover_background).flatten()).or(node.background);
+        let gradients = first(&l, |h| h.gradients).unwrap_or(node.gradients);
+        let shadows = first(&l, |h| h.shadows).unwrap_or(node.shadows);
+        let inset_shadows = first(&l, |h| h.inset_shadows).unwrap_or(node.inset_shadows);
+        let border_color = first(&l, |h| h.border_color).unwrap_or(node.border_color);
+        let s = sat[i];
         if fill.is_some() || !gradients.is_empty() || !shadows.is_empty() || !inset_shadows.is_empty() || node.backdrop_blur.is_some() || node.border_widths.iter().any(|&w| w > 0.) {
             let f = fade[i];
-            let mut quad = Quad::new(node.bounds, fill.unwrap_or(Color::TRANSPARENT).faded(f)).rounded_corners(node.radii).clipped(node.clip).transformed(node.transform);
-            if f < 1. {
-                // Fade every paint that has alpha.
-                quad.gradients = gradients.iter().map(|g| g.faded(f)).collect();
-                quad.shadows = shadows.iter().map(|s| s.faded(f)).collect();
-                quad.inset_shadows = inset_shadows.iter().map(|s| s.faded(f)).collect();
+            let mut quad = Quad::new(node.bounds, fill.unwrap_or(Color::TRANSPARENT).saturated(s).faded(f)).rounded_corners(node.radii).clipped(node.clip).transformed(node.transform);
+            if f < 1. || s != 1. {
+                // Fade and desaturate every paint that has color.
+                quad.gradients = gradients.iter().map(|g| g.faded(f).saturated(s)).collect();
+                quad.shadows = shadows.iter().map(|sh| sh.faded(f).saturated(s)).collect();
+                quad.inset_shadows = inset_shadows.iter().map(|sh| sh.faded(f).saturated(s)).collect();
             } else {
                 quad.gradients = gradients;
                 quad.shadows = shadows;
@@ -426,7 +502,7 @@ pub(crate) fn layout_and_paint_at<S>(
             }
             quad.backdrop_blur = node.backdrop_blur;
             if node.border_widths.iter().any(|&w| w > 0.) {
-                quad = quad.bordered_sides(node.border_widths, border_color.faded(f));
+                quad = quad.bordered_sides(node.border_widths, border_color.saturated(s).faded(f));
             }
             scene.push_quad(quad);
         }
@@ -434,15 +510,15 @@ pub(crate) fn layout_and_paint_at<S>(
             // Wrap at the laid-out width, plus a hair so a line measured to exactly that width is not
             // pushed over by rounding.
             let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
-            scene.push_text(Text::new((node.bounds.x, node.bounds.y), content.clone(), *size, text_color(i, *color).faded(fade[i])).clipped(node.clip).wrapped(wrap).transformed(node.transform));
+            scene.push_text(Text::new((node.bounds.x, node.bounds.y), content.clone(), *size, text_color(i, *color).saturated(s).faded(fade[i])).clipped(node.clip).wrapped(wrap).transformed(node.transform));
         }
         for path in &node.paths {
             let mut path = path.clone().translated(node.bounds.x, node.bounds.y).clipped(node.clip).transformed(node.transform);
-            path.color = path.color.faded(fade[i]);
+            path.color = path.color.saturated(s).faded(fade[i]);
             scene.push_path(path);
         }
         if let Some((data, color)) = &node.icon {
-            scene.push_icon(crate::icon::Icon::new(data.clone(), node.bounds, text_color(i, *color).faded(fade[i])).clipped(node.clip).transformed(node.transform));
+            scene.push_icon(crate::icon::Icon::new(data.clone(), node.bounds, text_color(i, *color).saturated(s).faded(fade[i])).clipped(node.clip).transformed(node.transform));
         }
         if let Some((buffer, view)) = &node.image {
             // The image never paints outside its element.
@@ -463,7 +539,7 @@ pub(crate) fn layout_and_paint_at<S>(
             let thumb_h = (view_h * view_h / content_h).max(THUMB_MIN).min(view_h);
             let y = node.bounds.y + (node.scroll_offset.1 / node.scroll_max.1) * (view_h - thumb_h);
             let x = node.bounds.x + node.bounds.w - THUMB_WIDTH - 2.;
-            let thumb = Quad::new(Rect::new(x, y, THUMB_WIDTH, thumb_h), color.faded(fade[i])).rounded(THUMB_WIDTH / 2.).clipped(node.clip).transformed(node.transform);
+            let thumb = Quad::new(Rect::new(x, y, THUMB_WIDTH, thumb_h), color.saturated(s).faded(fade[i])).rounded(THUMB_WIDTH / 2.).clipped(node.clip).transformed(node.transform);
             thumbs.push((end[i], thumb));
             thumbs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         }
@@ -509,7 +585,15 @@ fn build<S>(
         border_color: style.border_color,
         radii: style.radii,
         rotate: style.rotate,
-        rotate_transition: style.rotate_transition,
+        scale: style.scale,
+        translate: style.translate,
+        transform_transition: style.transform_transition,
+        saturate: style.saturate,
+        pressed: style.pressed,
+        focus_visible: style.focus_visible,
+        disabled: style.disabled || parent.is_some_and(|p| nodes[p].disabled),
+        focus_key: None,
+        focusable: style.focusable,
         transform: Transform::IDENTITY,
         text: None,
         text_wrap: false,
@@ -663,6 +747,101 @@ mod tests {
         assert_eq!(div::<()>().border_sides([1., 0., 0., 0.], Color::hex(0)).border(2., Color::hex(0)).style.border_edges(), [2.; 4], "and wins when set last");
     }
 
+    fn at(el: Element<()>, mouse: (f32, f32), press: Option<(f32, f32)>) -> (Laid<()>, Scene) {
+        let (laid, scene, _) = layout_and_paint_at(el, SIZE, Interaction { mouse, press, focus_ring: None }, Color::hex(0xffffff), &mut Shaper::new(), &mut ScrollStore::new(), &mut TransformStore::new(), Instant::now());
+        (laid, scene)
+    }
+
+    fn button() -> Element<()> {
+        div().child(div().w(100.).h(50.).bg(Color::hex(0x111111)).hover(|h| h.bg(Color::hex(0x222222))).pressed(|p| p.bg(Color::hex(0x333333)).scale(0.9).translate(0., 2.)).child(div().size(10.)))
+    }
+
+    fn fill(scene: &Scene) -> u32 {
+        (scene.quads().next().expect("the button").background.r * 255.).round() as u32
+    }
+
+    #[test]
+    fn pressed_beats_hover_and_ends_when_the_pointer_leaves_or_the_button_is_released() {
+        assert_eq!(fill(&at(button(), (5., 5.), None).1), 0x22, "hovered");
+        assert_eq!(fill(&at(button(), (5., 5.), Some((5., 5.))).1), 0x33, "pressed wins over hover");
+        assert_eq!(fill(&at(button(), (5., 5.), Some((90., 40.))).1), 0x33, "pressed from another spot on the same element");
+        assert_eq!(fill(&at(button(), (300., 200.), Some((5., 5.))).1), 0x11, "pointer dragged off: neither hovered nor pressed");
+        assert_eq!(fill(&at(button(), (5., 5.), Some((300., 200.))).1), 0x22, "pressed elsewhere: this one is only hovered");
+    }
+
+    #[test]
+    fn scale_and_translate_compose_with_rotation_and_state_styles_override_them() {
+        let el = || -> Element<()> { div().child(div().w(40.).h(20.).bg(Color::hex(0xff0000)).scale(0.5).translate(3., 4.).pressed(|p| p.scale(2.).translate(0., 1.))) };
+        let q = |scene: &Scene| scene.quads().next().expect("box").transform;
+        let t = q(&at(el(), NOWHERE, None).1);
+        assert_eq!(t.scale_factor(), 0.5);
+        assert_eq!(t.apply((20., 10.)), (23., 14.), "the center stays put and the shift is not scaled");
+        assert_eq!(t.apply((0., 0.)), (23. - 10., 14. - 5.), "corners move towards the center");
+        let pressed = q(&at(el(), (23., 14.), Some((23., 14.))).1);
+        assert_eq!((pressed.scale_factor(), pressed.apply((20., 10.))), (2., (20., 11.)));
+        // With a turn on top, scale and turn multiply into one transform.
+        let both = div().child(div().w(40.).h(20.).bg(Color::hex(0xff0000)).rotate(90.).scale(2.));
+        let t = q(&at(both, NOWHERE, None).1);
+        assert!((t.scale_factor() - 2.).abs() < 1e-5 && (t.apply((40., 10.)).0 - 20.).abs() < 1e-3, "right edge midpoint goes down: x stays at the center, y +40");
+        assert!((t.apply((40., 10.)).1 - 50.).abs() < 1e-3);
+        assert!(at(div().child(div().w(5.).h(5.).bg(Color::hex(1))), NOWHERE, None).1.quads().all(|q| q.transform.is_identity()));
+    }
+
+    #[test]
+    fn a_pressed_pose_eases_in_when_the_element_has_an_id_and_a_transition() {
+        let el = || -> Element<()> { div().child(div().id(ElementId::new("b")).w(40.).h(20.).bg(Color::hex(0xff0000)).scale(1.).pressed(|p| p.scale(0.5)).transform_transition(Duration::from_millis(100))) };
+        let (start, mut store, mut shaper) = (Instant::now(), TransformStore::new(), Shaper::new());
+        let mut frame = |press: Option<(f32, f32)>, ms: u64| {
+            let (_, scene, moving) = layout_and_paint_at(el(), SIZE, Interaction { mouse: (5., 5.), press, focus_ring: None }, Color::hex(0xffffff), &mut shaper, &mut ScrollStore::new(), &mut store, start + Duration::from_millis(ms));
+            (scene.quads().next().expect("box").transform.scale_factor(), moving)
+        };
+        assert_eq!(frame(None, 0), (1., false));
+        assert_eq!(frame(Some((5., 5.)), 50), (1., true), "the change starts from where it was");
+        let (s, moving) = frame(Some((5., 5.)), 100);
+        assert!(moving && s < 1. && s > 0.5, "partway: {s}");
+        let (s, moving) = frame(Some((5., 5.)), 400);
+        assert!((s - 0.5).abs() < 1e-3 && !moving, "arrived: {s}");
+        let (s, moving) = frame(None, 410);
+        assert!(moving && s < 0.6, "release eases back from where it is: {s}");
+    }
+
+    #[test]
+    fn saturate_multiplies_into_every_color_of_the_subtree_and_one_changes_nothing() {
+        let c = |scene: &Scene| scene.quads().map(|q| q.background).collect::<Vec<_>>();
+        let red = Color::hex(0xff0000);
+        let plain = at(div().child(div().w(10.).h(10.).bg(red)), NOWHERE, None).1;
+        let gray = at(div().child(div().w(10.).h(10.).bg(red).saturate(0.)), NOWHERE, None).1;
+        assert_eq!(c(&plain)[0], red);
+        let g = c(&gray)[0];
+        assert!((g.r - g.g).abs() < 1e-5 && (g.g - g.b).abs() < 1e-5 && g.r > 0.1 && g.r < 0.4, "red turns to its luminance gray: {g:?}");
+        // Descendants inherit, nested amounts multiply, text and borders follow.
+        let nested = div().saturate(0.5).child(div().saturate(0.).child(div().w(10.).h(10.).bg(red).border(1., red).child(text("x").text_color(red))));
+        let scene = at(nested, NOWHERE, None).1;
+        let (q, t) = (scene.quads().last().expect("box"), scene.texts().next().expect("text"));
+        assert!((q.background.r - q.background.g).abs() < 1e-5 && (q.border_color.r - q.border_color.b).abs() < 1e-5 && (t.color.r - t.color.g).abs() < 1e-5);
+        let half = at(div().child(div().w(10.).h(10.).bg(red).saturate(0.5)), NOWHERE, None).1;
+        let h = c(&half)[0];
+        assert!(h.r > h.g && h.g > 0.1, "half way keeps some color: {h:?}");
+        assert_eq!(Color::hex(0x336699).with_alpha(0.5).saturated(0.).a, 0.5, "alpha is untouched");
+    }
+
+    #[test]
+    fn a_disabled_element_and_its_descendants_ignore_the_pointer() {
+        let el = |off: bool| -> Element<()> {
+            div().child(div().w(100.).h(50.).bg(Color::hex(0x111111)).hover(|h| h.bg(Color::hex(0x222222))).pressed(|p| p.bg(Color::hex(0x333333))).cursor(Cursor::Pointer).on_click(|_, _| {}).disabled(off).child(div().size(10.).on_click(|_, _| {})))
+        };
+        let (laid, scene) = at(el(true), (5., 5.), Some((5., 5.)));
+        assert_eq!(fill(&scene), 0x11, "no hover or pressed");
+        assert!(laid.click_target((5., 5.)).is_none() && laid.press_target((5., 5.)).is_none(), "the child is disabled too");
+        assert_eq!(laid.cursor_at((5., 5.)), Cursor::Default);
+        let (laid, scene) = at(el(false), (5., 5.), Some((5., 5.)));
+        assert_eq!(fill(&scene), 0x33);
+        assert!(laid.click_target((5., 5.)).is_some() && laid.cursor_at((5., 5.)) == Cursor::Pointer);
+        // The pointer sees what is behind: an enabled ancestor gets the click.
+        let behind = div().on_click(|_, _| {}).child(el(true));
+        assert!(at(behind, (5., 5.), None).0.click_target((5., 5.)).is_some());
+    }
+
     #[test]
     fn per_side_padding_sets_one_edge() {
         let mut shaper = Shaper::new();
@@ -708,7 +887,7 @@ mod tests {
         let (_, scene) = lay(root, &mut shaper);
         let green = scene.quads().find(|q| q.background.g == 1.).expect("inner").transform;
         let blue = scene.quads().find(|q| q.background.b == 1.).expect("sibling").transform;
-        assert!((green.cos - 1.).abs() < 1e-5 && green.sin.abs() < 1e-5, "30 and -30 cancel to a pure shift of the pivot");
+        assert!((green.a - 1.).abs() < 1e-5 && green.b.abs() < 1e-5, "30 and -30 cancel to a pure shift of the pivot");
         assert!(!blue.is_identity(), "a plain child still follows its turned parent");
         assert!(lay(div().child(div().w(5.).h(5.).bg(Color::hex(0xff0000))), &mut shaper).1.quads().all(|q| q.transform.is_identity()));
     }
@@ -721,11 +900,11 @@ mod tests {
             div().child(if id { bar.id(ElementId::new("chevron")) } else { bar })
         };
         let start = Instant::now();
-        let mut store = RotateStore::new();
+        let mut store = TransformStore::new();
         let mut frame = |deg: f32, id: bool, ms: u64| {
-            let (_, scene, moving) = layout_and_paint_at(el(deg, id), SIZE, NOWHERE, Color::hex(0xffffff), &mut shaper, &mut ScrollStore::new(), &mut store, start + Duration::from_millis(ms));
-            let sin = scene.quads().find(|q| q.background.r == 1.).expect("bar").transform.sin;
-            (sin.asin().to_degrees(), moving)
+            let (_, scene, moving) = layout_and_paint_at(el(deg, id), SIZE, Interaction { mouse: NOWHERE, ..Default::default() }, Color::hex(0xffffff), &mut shaper, &mut ScrollStore::new(), &mut store, start + Duration::from_millis(ms));
+            let t = scene.quads().find(|q| q.background.r == 1.).expect("bar").transform;
+            (t.b.atan2(t.a).to_degrees(), moving)
         };
         assert_eq!(frame(0., true, 0), (0., false));
         let (begin, moving) = frame(90., true, 10);

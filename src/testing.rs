@@ -1152,7 +1152,7 @@ mod rotate_tests {
     }
 
     fn angle(h: &TestHost<Chevron>) -> f32 {
-        h.scene().quads().find(|q| q.background.r == 1.).expect("arrow").transform.sin.asin().to_degrees()
+        h.scene().quads().find(|q| q.background.r == 1.).map(|q| q.transform.b.atan2(q.transform.a).to_degrees()).expect("arrow")
     }
 
     #[test]
@@ -1168,6 +1168,110 @@ mod rotate_tests {
         h.advance(Duration::from_millis(200));
         assert!((angle(&h) - 90.).abs() < 0.01, "arrived without any input");
         assert!(h.wake_at.is_none(), "and stopped asking for frames");
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use crate::{div, text, Color, Cx, Element, NamedKey};
+
+    #[derive(Default)]
+    struct Buttons {
+        clicks: Vec<&'static str>,
+        off: bool,
+    }
+
+    impl View for Buttons {
+        fn view(&self, _cx: &mut Cx) -> Element<Self> {
+            let idle = Color::hex(0x101010);
+            let button = |name: &'static str, off: bool| {
+                div().id(name).w(80.).h(30.).bg(idle).focusable().disabled(off)
+                    .hover(|h| h.bg(Color::hex(0x202020)))
+                    .pressed(|p| p.bg(Color::hex(0x303030)))
+                    .focus_visible(|f| f.border_color(Color::hex(0xff00ff)))
+                    .border(2., Color::TRANSPARENT)
+                    .on_click(move |s: &mut Buttons, _| s.clicks.push(name))
+                    .child(text(name))
+            };
+            div().col().child(button("a", false)).child(button("b", self.off)).child(button("c", false)).child(div().id("blank").w(80.).h(30.))
+        }
+    }
+
+    fn shade(h: &TestHost<Buttons>, row: usize) -> u32 {
+        (h.scene().quads().nth(row).expect("button").background.r * 255.).round() as u32
+    }
+
+    fn ring(h: &TestHost<Buttons>) -> Vec<usize> {
+        h.scene().quads().enumerate().filter(|(_, q)| q.border_color == Color::hex(0xff00ff)).map(|(i, _)| i).collect()
+    }
+
+    fn tab(h: &mut TestHost<Buttons>, back: bool) {
+        h.set_modifiers(Modifiers { shift: back, ..Default::default() });
+        h.key(Key::Named(NamedKey::Tab), None);
+        h.set_modifiers(Modifiers::default());
+    }
+
+    #[test]
+    fn a_press_shows_the_pressed_style_until_release_or_leaving_and_still_clicks() {
+        let mut h = TestHost::new(Buttons::default(), (200., 200.));
+        h.mouse_move((10., 10.));
+        assert_eq!(shade(&h, 0), 0x20, "hover");
+        h.mouse_down((10., 10.));
+        assert_eq!(shade(&h, 0), 0x30, "pressed");
+        h.mouse_move((150., 10.));
+        assert_eq!(shade(&h, 0), 0x10, "dragged off the button");
+        h.mouse_move((10., 10.));
+        assert_eq!(shade(&h, 0), 0x30, "and back on: pressed again");
+        h.mouse_up((10., 10.));
+        assert_eq!((shade(&h, 0), h.state().clicks.as_slice()), (0x20, &["a"][..]));
+    }
+
+    #[test]
+    fn tab_moves_focus_through_the_stops_and_enter_or_space_click_the_focused_one() {
+        let mut h = TestHost::new(Buttons::default(), (200., 200.));
+        assert!(ring(&h).is_empty(), "nothing is focused at first");
+        tab(&mut h, false);
+        assert_eq!(ring(&h), [0]);
+        tab(&mut h, false);
+        assert_eq!(ring(&h), [1]);
+        h.key(Key::Named(NamedKey::Enter), None);
+        h.key(Key::Char(" ".into()), Some(" "));
+        assert_eq!(h.state().clicks, ["b", "b"]);
+        tab(&mut h, false);
+        tab(&mut h, false);
+        assert_eq!(ring(&h), [0], "wraps around");
+        tab(&mut h, true);
+        assert_eq!(ring(&h), [2], "Shift+Tab goes back, wrapping the other way");
+        h.key(Key::Char("x".into()), Some("x"));
+        assert_eq!(h.state().clicks.len(), 2, "other keys do nothing");
+    }
+
+    #[test]
+    fn a_mouse_click_focuses_without_the_ring_and_clicking_elsewhere_clears_focus() {
+        let mut h = TestHost::new(Buttons::default(), (200., 200.));
+        h.click((10., 40.));
+        assert!(ring(&h).is_empty(), "no focus-visible after a mouse click");
+        h.key(Key::Named(NamedKey::Enter), None);
+        assert_eq!(h.state().clicks, ["b", "b"], "but the clicked button has focus, so Enter clicks it too");
+        tab(&mut h, false);
+        assert_eq!(ring(&h), [2], "Tab continues from the clicked one, and now shows the ring");
+        h.click((10., 100.));
+        assert!(ring(&h).is_empty());
+        h.key(Key::Named(NamedKey::Enter), None);
+        assert_eq!(h.state().clicks.len(), 2, "the blank area is no button, and Enter after the blur clicks nothing");
+    }
+
+    #[test]
+    fn a_disabled_button_is_skipped_by_tab_and_ignores_the_mouse() {
+        let mut h = TestHost::new(Buttons { off: true, ..Default::default() }, (200., 200.));
+        h.mouse_move((10., 40.));
+        assert_eq!(shade(&h, 1), 0x10, "no hover");
+        h.click((10., 40.));
+        assert!(h.state().clicks.is_empty());
+        tab(&mut h, false);
+        tab(&mut h, false);
+        assert_eq!(ring(&h), [2], "a, then c");
     }
 }
 

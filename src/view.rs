@@ -2,7 +2,7 @@
 use crate::{
     element::{Cursor, Element, MouseEvent},
     error::Result,
-    event::{Event, MouseButton, ScrollDelta},
+    event::{Event, Key, MouseButton, NamedKey, ScrollDelta},
     layout::{self, Capture, Laid, ScrollStore},
     list::ScrollInfo,
     scene::{Color, Scene},
@@ -57,7 +57,12 @@ pub(crate) struct Host<S: View> {
     mouse: (f32, f32),
     scroll: ScrollStore,
     /// Rotations that are easing towards a new angle.
-    rotations: layout::RotateStore,
+    rotations: layout::TransformStore,
+    /// Where the left button went down, while it is held.
+    press: Option<(f32, f32)>,
+    /// The Tab stop with keyboard focus, and whether the keyboard (not the mouse) put it there.
+    focus: Option<crate::element::ElementId>,
+    focus_visible: bool,
     /// The element a click started on; the click only counts if it also ends there.
     /// Where the press that may become a click landed: the bounds of its target, not its index, because
     /// the tree can change between press and release (a field losing focus adds or removes nodes).
@@ -98,7 +103,7 @@ impl<S: View> Host<S> {
     }
 
     pub fn new(state: S) -> Self {
-        Host { state, laid: None, mouse: (0., 0.), scroll: ScrollStore::new(), rotations: layout::RotateStore::new(), pressed: None, captured: None }
+        Host { state, laid: None, mouse: (0., 0.), scroll: ScrollStore::new(), rotations: layout::TransformStore::new(), press: None, focus: None, focus_visible: false, pressed: None, captured: None }
     }
 }
 
@@ -124,7 +129,7 @@ impl<S: View> App for Host<S> {
         let now = cx.now();
         self.state.tick(now, cx);
         let root = self.state.view(cx);
-        let (laid, scene, animating) = layout::layout_and_paint_at(root, cx.size(), self.mouse, self.state.background(), cx.shaper, &mut self.scroll, &mut self.rotations, now);
+        let (laid, scene, animating) = layout::layout_and_paint_at(root, cx.size(), layout::Interaction { mouse: self.mouse, press: self.press, focus_ring: self.focus.filter(|_| self.focus_visible) }, self.state.background(), cx.shaper, &mut self.scroll, &mut self.rotations, now);
         if animating {
             cx.request_redraw_after(std::time::Duration::from_millis(16));
         }
@@ -165,6 +170,10 @@ impl<S: View> Host<S> {
                 }
                 if button == MouseButton::Left {
                     self.pressed = laid.click_target(pos).map(|i| laid.bounds_of(i));
+                    self.press = Some(pos);
+                    // A click focuses the Tab stop under it (without the keyboard ring), or nothing.
+                    self.focus = laid.focus_target(pos);
+                    self.focus_visible = false;
                 }
                 if let Some(i) = laid.press_target(pos) {
                     if let Some(handler) = laid.on_mouse_down(i) {
@@ -192,6 +201,27 @@ impl<S: View> Host<S> {
                         }
                     }
                     self.pressed = None;
+                    self.press = None;
+                }
+            }
+            Event::KeyDown { key: Key::Named(NamedKey::Tab), .. } => {
+                let order = laid.focus_order();
+                let at = self.focus.and_then(|f| order.iter().position(|k| *k == f));
+                let back = cx.modifiers.shift;
+                let next = match (at, back) {
+                    (Some(i), false) => (i + 1) % order.len(),
+                    (Some(i), true) => (i + order.len() - 1) % order.len(),
+                    (None, false) => 0,
+                    (None, true) => order.len().saturating_sub(1),
+                };
+                if let Some(key) = order.get(next) {
+                    self.focus = Some(*key);
+                    self.focus_visible = true;
+                }
+            }
+            Event::KeyDown { key, repeat: false, .. } if matches!(key, Key::Named(NamedKey::Enter)) || key == Key::Char(" ".into()) => {
+                if let Some(handler) = self.focus.and_then(|f| laid.focus_click(f)) {
+                    handler(&mut self.state, cx);
                 }
             }
             Event::Scroll { delta, pos } => {
