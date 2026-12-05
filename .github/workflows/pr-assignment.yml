@@ -1,0 +1,31 @@
+name: PR assignment
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  issues: write
+
+jobs:
+  assign-author:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assign the PR author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          if [ "$AUTHOR_TYPE" = "Bot" ]; then
+            echo "Skipping bot author assignment."
+            exit 0
+          fi
+          gh api --method POST "repos/$GH_REPO/issues/$PR_NUMBER/assignees" \
+            -f "assignees[]=$PR_AUTHOR" \
+            --jq '.assignees[].login' | grep -Fx "$PR_AUTHOR" || {
+              echo "::error::GitHub could not assign the PR author."
+              exit 1
+            }
