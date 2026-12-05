@@ -17,6 +17,7 @@
 <!-- Headless `testing` tests, an example under `examples/`, or manual steps. For visual changes, attach a screenshot. -->
 
 ## Checklist
+- [ ] If AI was used, each tool is disclosed with a `Co-authored-by` trailer in the PR description and will be included in the squash commit message
 - [ ] `cargo fmt --check` passes
 - [ ] `cargo clippy --all-targets --all-features` adds no new warnings
 - [ ] `cargo test --lib --examples --all-features` passes
