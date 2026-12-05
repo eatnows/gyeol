@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0](https://github.com/eatnows/gyeol/compare/v0.0.2...v0.1.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* The project no longer offers the MIT license option for new versions.
+
+### Miscellaneous Chores
+
+* use Apache-2.0 as the project license ([658080f](https://github.com/eatnows/gyeol/commit/658080f2a1bf4a2642fc67cddd13e7a7e63d815c))
+
 ## [0.0.2](https://github.com/eatnows/gyeol/compare/gyeol-v0.0.1...gyeol-v0.0.2) (2026-12-05)
 
 
