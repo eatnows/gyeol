@@ -18,6 +18,7 @@ struct ImageInstance {
     light: [f32; 4],
     dark: [f32; 4],
     params: [f32; 2],
+    transform: [f32; 4],
 }
 
 struct GpuImage {
@@ -58,7 +59,7 @@ impl ImageRenderer {
             bind_group_layouts: &[Some(globals_layout), Some(tex_layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2, 5 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gyeol image pipeline"),
             layout: Some(&layout),
@@ -197,6 +198,7 @@ impl ImageRenderer {
             light,
             dark,
             params: [cell, image.opacity],
+            transform: image.transform.to_array(),
         });
         Some(self.draws.len() as u32 - 1)
     }
@@ -231,7 +233,7 @@ mod tests {
 
     fn draw(buffer: &ImageBuffer) -> Scene {
         let mut scene = Scene::default();
-        scene.push_image(ImageDraw { buffer: buffer.clone(), origin: (0., 0.), zoom: 1., filter: ImageFilter::Nearest, checkerboard: None, opacity: 1., clip: None::<Rect> });
+        scene.push_image(ImageDraw { buffer: buffer.clone(), origin: (0., 0.), zoom: 1., filter: ImageFilter::Nearest, checkerboard: None, opacity: 1., clip: None::<Rect>, transform: Default::default() });
         scene
     }
 

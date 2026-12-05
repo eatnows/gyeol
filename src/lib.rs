@@ -37,7 +37,7 @@ pub use image::{Checkerboard, ImageBuffer, ImageDraw, ImageFilter, ImageView, Pi
 pub use input::{cycle_focus, text_input, InputChange, InputStyle, TextInput};
 pub use pointer::{PointerKind, PointerSample};
 pub use renderer::{Acquired, Renderer};
-pub use scene::{BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, RadialSize, MAX_GRADIENT_LAYERS, MAX_GRADIENT_STOPS, Path, PathCommand, Quad, Rect, Scene, Shadow, Text, MAX_SHADOWS};
+pub use scene::{BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, RadialSize, MAX_GRADIENT_LAYERS, MAX_GRADIENT_STOPS, Path, PathCommand, Quad, Rect, Scene, Shadow, Text, Transform, MAX_SHADOWS};
 pub use icon::{FillRule, Icon, IconCommand, IconData, IconFill, IconShape, IconStroke, LineCap, LineJoin};
 pub use list::{list_rows, uniform_list};
 pub use shaper::{Shaper, TextStyle};

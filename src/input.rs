@@ -748,8 +748,8 @@ pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx
     if let Some(family) = font.family {
         root = root.text_family(family);
     }
-    if font.bold {
-        root = root.text_bold();
+    if font.weight != 400 {
+        root = root.text_weight(font.weight);
     }
     if font.italic {
         root = root.text_italic();

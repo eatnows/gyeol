@@ -16,6 +16,7 @@ struct GlyphInstance {
     uv_pos: [f32; 2],
     uv_size: [f32; 2],
     color: [f32; 4],
+    transform: [f32; 4],
 }
 
 /// Where a rasterized glyph lives in the atlas, and how it sits relative to its pen position.
@@ -132,7 +133,7 @@ impl TextSystem {
                     array_stride: std::mem::size_of::<GlyphInstance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4
+                        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4, 5 => Float32x4
                     ],
                 })],
             },
@@ -195,6 +196,7 @@ impl TextSystem {
                         uv_pos: slot.uv_pos,
                         uv_size: slot.uv_size,
                         color: text.color.to_array(),
+                        transform: text.transform.to_array(),
                     });
                 }
             }

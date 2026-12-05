@@ -377,6 +377,8 @@ pub struct ImageDraw {
     pub opacity: f32,
     /// Nothing is drawn outside this (the element's box intersected with the ancestors' clips).
     pub clip: Option<Rect>,
+    /// Turns the image.
+    pub transform: crate::scene::Transform,
 }
 
 #[cfg(test)]

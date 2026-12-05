@@ -9,13 +9,15 @@ pub struct TextStyle {
     pub size: f32,
     /// A font family by name (`"Menlo"`); the system's default sans-serif when `None` or missing.
     pub family: Option<&'static str>,
-    pub bold: bool,
+    /// CSS-style font weight, `1..=1000` (400 regular, 500 medium, 600 semibold, 700 bold). A font
+    /// without that exact weight renders its nearest one; variable fonts render it exactly.
+    pub weight: u16,
     pub italic: bool,
 }
 
 impl TextStyle {
     pub fn new(size: f32) -> TextStyle {
-        TextStyle { size, family: None, bold: false, italic: false }
+        TextStyle { size, family: None, weight: 400, italic: false }
     }
 
     pub fn family(mut self, family: &'static str) -> TextStyle {
@@ -23,8 +25,13 @@ impl TextStyle {
         self
     }
 
-    pub fn bold(mut self) -> TextStyle {
-        self.bold = true;
+    pub fn bold(self) -> TextStyle {
+        self.weight(700)
+    }
+
+    /// A numeric weight such as 500 or 600 (clamped to `1..=1000`).
+    pub fn weight(mut self, weight: u16) -> TextStyle {
+        self.weight = weight.clamp(1, 1000);
         self
     }
 
@@ -33,8 +40,8 @@ impl TextStyle {
         self
     }
 
-    fn key(&self) -> (u32, Option<&'static str>, bool, bool) {
-        (self.size.to_bits(), self.family, self.bold, self.italic)
+    fn key(&self) -> (u32, Option<&'static str>, u16, bool) {
+        (self.size.to_bits(), self.family, self.weight, self.italic)
     }
 }
 
@@ -45,7 +52,7 @@ impl From<f32> for TextStyle {
 }
 
 /// Text, style and the wrap width's bits (none: one line).
-type ShapedKey = (String, (u32, Option<&'static str>, bool, bool), Option<u32>);
+type ShapedKey = (String, (u32, Option<&'static str>, u16, bool), Option<u32>);
 
 /// Shapes text with system fonts (with per-script fallback) and answers measuring questions.
 ///
@@ -156,8 +163,8 @@ impl Shaper {
             if let Some(name) = style.family {
                 attrs = attrs.family(Family::Name(name));
             }
-            if style.bold {
-                attrs = attrs.weight(Weight::BOLD);
+            if style.weight != 400 {
+                attrs = attrs.weight(Weight(style.weight));
             }
             if style.italic {
                 attrs = attrs.style(FontStyle::Italic);
@@ -199,6 +206,20 @@ mod tests {
         assert_eq!(shaper.width("", 16.), 0.);
         assert_eq!(shaper.caret_x("", 16., 0), 0.);
         assert_eq!(shaper.hit("", 16., 10.), 0);
+    }
+
+    #[test]
+    fn numeric_weights_are_clamped_and_bold_is_700() {
+        assert_eq!(TextStyle::new(16.).weight(600).weight, 600);
+        assert_eq!(TextStyle::new(16.).weight(0).weight, 1);
+        assert_eq!(TextStyle::new(16.).weight(5000).weight, 1000);
+        assert_eq!(TextStyle::new(16.).bold(), TextStyle::new(16.).weight(700));
+        assert_ne!(TextStyle::new(16.).weight(500), TextStyle::new(16.), "weights are part of the shaping cache key");
+        let mut shaper = Shaper::new();
+        let (light, regular, heavy) = (TextStyle::new(16.).weight(300), TextStyle::new(16.), TextStyle::new(16.).weight(800));
+        let mut w = |s| shaper.width("Hello world", s);
+        let (l, r, h) = (w(light), w(regular), w(heavy));
+        assert!(l <= r && r < h, "heavier text is not narrower: {l} {r} {h}");
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! Turns an [`Element`] tree into positions (via taffy's flexbox) and a [`Scene`].
-use std::collections::HashMap;
+use std::{collections::HashMap, time::{Duration, Instant}};
 
 use taffy::{prelude::*, tree::LayoutOutput, TaffyTree};
 
 use crate::{
     element::{Align, Cursor, Direction, Element, ElementId, Handler, HoverStyle, Justify, Kind, Length, MouseHandler, Overflow, Style},
-    scene::{BackdropBlur, Capped, Color, Gradient, Path, Quad, Rect, Scene, Shadow, Text, MAX_GRADIENT_LAYERS, MAX_SHADOWS},
+    scene::{BackdropBlur, Capped, Color, Gradient, Path, Quad, Rect, Scene, Shadow, Text, Transform, MAX_GRADIENT_LAYERS, MAX_SHADOWS},
     shaper::{Shaper, TextStyle},
 };
 
@@ -34,6 +34,23 @@ struct TextLeaf {
     wrap: bool,
 }
 
+/// An eased `rotate` change in flight for one element.
+pub(crate) struct RotateAnim {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+/// Rotations being eased, kept across frames by element id.
+pub(crate) type RotateStore = HashMap<ElementId, RotateAnim>;
+
+impl RotateAnim {
+    fn value(&self, now: Instant, duration: Duration) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() / duration.as_secs_f32().max(f32::EPSILON)).min(1.);
+        self.from + (self.to - self.from) * t * t * (3. - 2. * t) // smoothstep: eases in and out
+    }
+}
+
 /// One laid-out element, in paint order (parents before their children).
 pub(crate) struct Node<S> {
     pub bounds: Rect,
@@ -48,9 +65,13 @@ pub(crate) struct Node<S> {
     shadows: Capped<Shadow, MAX_SHADOWS>,
     inset_shadows: Capped<Shadow, MAX_SHADOWS>,
     backdrop_blur: Option<BackdropBlur>,
-    border_width: f32,
+    border_widths: [f32; 4],
     border_color: Color,
     radii: [f32; 4],
+    rotate: f32,
+    rotate_transition: Option<Duration>,
+    /// How this element and its ancestors turn it, from layout space to the screen.
+    transform: Transform,
     text: Option<(String, TextStyle, Color)>,
     text_wrap: bool,
     paths: Vec<Path>,
@@ -113,7 +134,8 @@ impl<S> Laid<S> {
     fn topmost_at(&self, pos: (f32, f32)) -> Option<usize> {
         self.order.iter().rev().copied().find(|&i| {
             let n = &self.nodes[i];
-            n.bounds.contains(pos) && n.clip.is_none_or(|c| c.contains(pos))
+            // Bounds are in layout space, so look where a turned element's point came from; clips are on screen.
+            n.bounds.contains(n.transform.unapply(pos)) && n.clip.is_none_or(|c| c.contains(pos))
         })
     }
 
@@ -218,7 +240,8 @@ impl<S> Laid<S> {
     }
 }
 
-/// Lays `root` out in a `size` window and paints it, marking elements under `mouse` as hovered.
+/// [`layout_and_paint_at`] without eased rotations: a frame with nothing animating.
+#[cfg(test)]
 pub(crate) fn layout_and_paint<S>(
     root: Element<S>,
     size: (f32, f32),
@@ -227,6 +250,25 @@ pub(crate) fn layout_and_paint<S>(
     shaper: &mut Shaper,
     scroll: &mut ScrollStore,
 ) -> (Laid<S>, Scene) {
+    let (laid, scene, _) = layout_and_paint_at(root, size, mouse, background, shaper, scroll, &mut RotateStore::new(), Instant::now());
+    (laid, scene)
+}
+
+/// Lays `root` out in a `size` window and paints it at time `now`, marking elements under `mouse` as
+/// hovered. Also says whether an eased rotation is still moving, so another frame is due.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_and_paint_at<S>(
+    root: Element<S>,
+    size: (f32, f32),
+    mouse: (f32, f32),
+    background: Color,
+    shaper: &mut Shaper,
+    scroll: &mut ScrollStore,
+    rotations: &mut RotateStore,
+    now: Instant,
+) -> (Laid<S>, Scene, bool) {
+    let mut animating = false;
+    let mut seen: Vec<ElementId> = Vec::new();
     let mut tree: TaffyTree<TextLeaf> = TaffyTree::new();
     let mut nodes: Vec<Node<S>> = Vec::new();
 
@@ -277,18 +319,35 @@ pub(crate) fn layout_and_paint<S>(
             scroll.insert(k, clamped);
             clamped
         });
-        let bw = nodes[i].border_width;
-        let inner = Rect::new(bounds.x + bw, bounds.y + bw, (bounds.w - 2. * bw).max(0.), (bounds.h - 2. * bw).max(0.));
+        // The turn: eased towards `rotate` when the element has an id and a transition, about its center.
+        let mut angle = nodes[i].rotate;
+        if let (Some(duration), Some(id)) = (nodes[i].rotate_transition, nodes[i].id) {
+            seen.push(id);
+            let anim = rotations.entry(id).or_insert(RotateAnim { from: angle, to: angle, start: now });
+            if anim.to != angle {
+                *anim = RotateAnim { from: anim.value(now, duration), to: angle, start: now };
+            }
+            angle = anim.value(now, duration);
+            animating |= now < anim.start + duration && anim.from != anim.to;
+        }
+        let own = if angle == 0. { Transform::IDENTITY } else { Transform::rotation(angle, (bounds.x + bounds.w / 2., bounds.y + bounds.h / 2.)) };
+        let transform = nodes[i].parent.map_or(own, |p| nodes[p].transform.then_after(&own));
+        let [bt, br, bb, bl] = nodes[i].border_widths;
+        let inner = Rect::new(bounds.x + bl, bounds.y + bt, (bounds.w - bl - br).max(0.), (bounds.h - bt - bb).max(0.));
 
         let node = &mut nodes[i];
         node.id = key.or(node.id);
         node.bounds = bounds;
+        node.transform = transform;
         node.clip = parent_clip;
         node.scroll_offset = offset;
         node.scroll_max = max;
         node.content_origin = (bounds.x - offset.0, bounds.y - offset.1);
-        node.child_clip = if node.clips() { Some(parent_clip.map_or(inner, |c| c.intersect(&inner))) } else { parent_clip };
+        // A turned element cannot clip with an axis-aligned rectangle, so its content is not cut off.
+        node.child_clip = if node.clips() && node.transform.is_identity() { Some(parent_clip.map_or(inner, |c| c.intersect(&inner))) } else { parent_clip };
     }
+
+    rotations.retain(|id, _| seen.contains(id));
 
     // Where each element's subtree ends, so scroll thumbs can be painted on top of it.
     let mut end: Vec<usize> = (0..nodes.len()).map(|i| i + 1).collect();
@@ -352,9 +411,9 @@ pub(crate) fn layout_and_paint<S>(
         let shadows = hover.and_then(|h| h.shadows).unwrap_or(node.shadows);
         let inset_shadows = hover.and_then(|h| h.inset_shadows).unwrap_or(node.inset_shadows);
         let border_color = hover.and_then(|h| h.border_color).unwrap_or(node.border_color);
-        if fill.is_some() || !gradients.is_empty() || !shadows.is_empty() || !inset_shadows.is_empty() || node.backdrop_blur.is_some() || node.border_width > 0. {
+        if fill.is_some() || !gradients.is_empty() || !shadows.is_empty() || !inset_shadows.is_empty() || node.backdrop_blur.is_some() || node.border_widths.iter().any(|&w| w > 0.) {
             let f = fade[i];
-            let mut quad = Quad::new(node.bounds, fill.unwrap_or(Color::TRANSPARENT).faded(f)).rounded_corners(node.radii).clipped(node.clip);
+            let mut quad = Quad::new(node.bounds, fill.unwrap_or(Color::TRANSPARENT).faded(f)).rounded_corners(node.radii).clipped(node.clip).transformed(node.transform);
             if f < 1. {
                 // Fade every paint that has alpha.
                 quad.gradients = gradients.iter().map(|g| g.faded(f)).collect();
@@ -366,8 +425,8 @@ pub(crate) fn layout_and_paint<S>(
                 quad.inset_shadows = inset_shadows;
             }
             quad.backdrop_blur = node.backdrop_blur;
-            if node.border_width > 0. {
-                quad = quad.bordered(node.border_width, border_color.faded(f));
+            if node.border_widths.iter().any(|&w| w > 0.) {
+                quad = quad.bordered_sides(node.border_widths, border_color.faded(f));
             }
             scene.push_quad(quad);
         }
@@ -375,19 +434,19 @@ pub(crate) fn layout_and_paint<S>(
             // Wrap at the laid-out width, plus a hair so a line measured to exactly that width is not
             // pushed over by rounding.
             let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
-            scene.push_text(Text::new((node.bounds.x, node.bounds.y), content.clone(), *size, text_color(i, *color).faded(fade[i])).clipped(node.clip).wrapped(wrap));
+            scene.push_text(Text::new((node.bounds.x, node.bounds.y), content.clone(), *size, text_color(i, *color).faded(fade[i])).clipped(node.clip).wrapped(wrap).transformed(node.transform));
         }
         for path in &node.paths {
-            let mut path = path.clone().translated(node.bounds.x, node.bounds.y).clipped(node.clip);
+            let mut path = path.clone().translated(node.bounds.x, node.bounds.y).clipped(node.clip).transformed(node.transform);
             path.color = path.color.faded(fade[i]);
             scene.push_path(path);
         }
         if let Some((data, color)) = &node.icon {
-            scene.push_icon(crate::icon::Icon::new(data.clone(), node.bounds, text_color(i, *color).faded(fade[i])).clipped(node.clip));
+            scene.push_icon(crate::icon::Icon::new(data.clone(), node.bounds, text_color(i, *color).faded(fade[i])).clipped(node.clip).transformed(node.transform));
         }
         if let Some((buffer, view)) = &node.image {
             // The image never paints outside its element.
-            let clip = Some(node.clip.map_or(node.bounds, |c| c.intersect(&node.bounds)));
+            let clip = if node.transform.is_identity() { Some(node.clip.map_or(node.bounds, |c| c.intersect(&node.bounds))) } else { node.clip };
             scene.push_image(crate::image::ImageDraw {
                 buffer: buffer.clone(),
                 origin: (node.bounds.x + view.pan.0, node.bounds.y + view.pan.1),
@@ -396,6 +455,7 @@ pub(crate) fn layout_and_paint<S>(
                 checkerboard: view.checkerboard,
                 opacity: fade[i],
                 clip,
+                transform: node.transform,
             });
         }
         if let (Some(color), true) = (node.scrollbar, node.scroll_max.1 > 0.) {
@@ -403,7 +463,7 @@ pub(crate) fn layout_and_paint<S>(
             let thumb_h = (view_h * view_h / content_h).max(THUMB_MIN).min(view_h);
             let y = node.bounds.y + (node.scroll_offset.1 / node.scroll_max.1) * (view_h - thumb_h);
             let x = node.bounds.x + node.bounds.w - THUMB_WIDTH - 2.;
-            let thumb = Quad::new(Rect::new(x, y, THUMB_WIDTH, thumb_h), color.faded(fade[i])).rounded(THUMB_WIDTH / 2.).clipped(node.clip);
+            let thumb = Quad::new(Rect::new(x, y, THUMB_WIDTH, thumb_h), color.faded(fade[i])).rounded(THUMB_WIDTH / 2.).clipped(node.clip).transformed(node.transform);
             thumbs.push((end[i], thumb));
             thumbs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         }
@@ -411,7 +471,7 @@ pub(crate) fn layout_and_paint<S>(
     while let Some((_, thumb)) = thumbs.pop() {
         scene.push_quad(thumb);
     }
-    (laid, scene)
+    (laid, scene, animating)
 }
 
 fn build<S>(
@@ -425,7 +485,7 @@ fn build<S>(
     let mut text_style = inherited.style;
     text_style.size = style.text_size.unwrap_or(text_style.size);
     text_style.family = style.text_family.or(text_style.family);
-    text_style.bold = style.text_bold.unwrap_or(text_style.bold);
+    text_style.weight = style.text_weight.unwrap_or(text_style.weight);
     text_style.italic = style.text_italic.unwrap_or(text_style.italic);
     let text_color = style.text_color.unwrap_or(inherited.color);
     let below = Inherited { color: text_color, style: text_style };
@@ -445,9 +505,12 @@ fn build<S>(
         shadows: style.shadows,
         inset_shadows: style.inset_shadows,
         backdrop_blur: style.backdrop_blur,
-        border_width: style.border_width,
+        border_widths: style.border_edges(),
         border_color: style.border_color,
         radii: style.radii,
+        rotate: style.rotate,
+        rotate_transition: style.rotate_transition,
+        transform: Transform::IDENTITY,
         text: None,
         text_wrap: false,
         paths: Vec::new(),
@@ -535,10 +598,10 @@ fn to_taffy(s: &Style) -> taffy::Style {
     t.gap = taffy::Size { width: LengthPercentage::length(s.gap), height: LengthPercentage::length(s.gap) };
     t.padding = edges(s.padding);
     t.border = taffy::Rect {
-        top: LengthPercentage::length(s.border_width),
-        right: LengthPercentage::length(s.border_width),
-        bottom: LengthPercentage::length(s.border_width),
-        left: LengthPercentage::length(s.border_width),
+        top: LengthPercentage::length(s.border_edges()[0]),
+        right: LengthPercentage::length(s.border_edges()[1]),
+        bottom: LengthPercentage::length(s.border_edges()[2]),
+        left: LengthPercentage::length(s.border_edges()[3]),
     };
     t.margin = taffy::Rect {
         top: LengthPercentageAuto::length(s.margin[0]),
@@ -586,6 +649,95 @@ mod tests {
     fn b(laid: &Laid<()>, i: usize) -> (f32, f32, f32, f32) {
         let r = laid.nodes[i].bounds;
         (r.x, r.y, r.w, r.h)
+    }
+
+    #[test]
+    fn per_side_borders_take_room_per_side_and_reach_the_scene() {
+        let mut shaper = Shaper::new();
+        let root = div().border_sides([0., 2., 3., 0.], Color::hex(0xff0000)).child(div().w_full().h_full());
+        let (laid, scene) = lay(root, &mut shaper);
+        assert_eq!(b(&laid, 1), (0., 0., 398., 297.), "only the right and bottom sides take room");
+        let quad = scene.quads().next().expect("the bordered root");
+        assert_eq!((quad.border_widths, quad.border_width), ([0., 2., 3., 0.], 3.));
+        assert_eq!(div::<()>().border(2., Color::hex(0)).style.border_edges(), [2.; 4], "border() stays uniform");
+        assert_eq!(div::<()>().border_sides([1., 0., 0., 0.], Color::hex(0)).border(2., Color::hex(0)).style.border_edges(), [2.; 4], "and wins when set last");
+    }
+
+    #[test]
+    fn per_side_padding_sets_one_edge() {
+        let mut shaper = Shaper::new();
+        let root = div().pl(7.).pr(3.).pt(5.).pb(1.).child(div().h_full().w_full());
+        let (laid, _) = lay(root, &mut shaper);
+        assert_eq!(b(&laid, 1), (7., 5., 390., 294.));
+    }
+
+    #[test]
+    fn text_weight_is_inherited_and_overridable() {
+        let mut shaper = Shaper::new();
+        let root = div().text_weight(600).child(text("a")).child(text("b").text_weight(400)).child(text("c").text_bold());
+        let (_, scene) = lay(root, &mut shaper);
+        let weights: Vec<u16> = scene.texts().map(|t| t.style.weight).collect();
+        assert_eq!(weights, [600, 400, 700]);
+    }
+
+    fn turned() -> Element<()> {
+        // A 100x20 bar turned a quarter: it now covers 40..60 wide and -30..70 tall around its center (50, 10).
+        div().child(div().id(ElementId::new("bar")).w(100.).h(20.).bg(Color::hex(0xff0000)).rotate(90.).on_click(|_, _| {}).child(text("hi")))
+    }
+
+    #[test]
+    fn rotation_keeps_layout_and_turns_every_kind_of_paint_and_the_hit_area() {
+        let mut shaper = Shaper::new();
+        let (laid, scene) = lay(turned(), &mut shaper);
+        assert_eq!(b(&laid, 1), (0., 0., 100., 20.), "layout size and place are unchanged");
+        let quad = scene.quads().find(|q| q.background.r == 1.).expect("the bar");
+        assert!(!quad.transform.is_identity());
+        assert_eq!(quad.transform.apply((50., 10.)), (50., 10.), "turns about the center");
+        assert_eq!(scene.texts().next().expect("child text").transform, quad.transform, "children turn with it");
+        let at = |pos| laid.click_target(pos).is_some();
+        assert!(at((50., 50.)), "inside the turned bar, below the unturned one");
+        assert!(!at((5., 10.)), "inside the unturned box but outside the turned shape");
+        let unturned = lay(div().child(div().w(100.).h(20.).on_click(|_, _| {})), &mut shaper).0;
+        assert!(unturned.click_target((5., 10.)).is_some() && unturned.click_target((50., 50.)).is_none());
+    }
+
+    #[test]
+    fn nested_rotations_add_up_and_zero_is_identity() {
+        let mut shaper = Shaper::new();
+        let root = div().child(div().w(40.).h(40.).rotate(30.).child(div().w(20.).h(20.).rotate(-30.).bg(Color::hex(0x00ff00))).child(div().w(10.).h(10.).bg(Color::hex(0x0000ff))));
+        let (_, scene) = lay(root, &mut shaper);
+        let green = scene.quads().find(|q| q.background.g == 1.).expect("inner").transform;
+        let blue = scene.quads().find(|q| q.background.b == 1.).expect("sibling").transform;
+        assert!((green.cos - 1.).abs() < 1e-5 && green.sin.abs() < 1e-5, "30 and -30 cancel to a pure shift of the pivot");
+        assert!(!blue.is_identity(), "a plain child still follows its turned parent");
+        assert!(lay(div().child(div().w(5.).h(5.).bg(Color::hex(0xff0000))), &mut shaper).1.quads().all(|q| q.transform.is_identity()));
+    }
+
+    #[test]
+    fn a_rotation_eases_between_angles_only_with_an_id_and_a_transition() {
+        let mut shaper = Shaper::new();
+        let el = |deg: f32, id: bool| -> Element<()> {
+            let bar = div().w(10.).h(10.).bg(Color::hex(0xff0000)).rotate(deg).rotate_transition(Duration::from_millis(100));
+            div().child(if id { bar.id(ElementId::new("chevron")) } else { bar })
+        };
+        let start = Instant::now();
+        let mut store = RotateStore::new();
+        let mut frame = |deg: f32, id: bool, ms: u64| {
+            let (_, scene, moving) = layout_and_paint_at(el(deg, id), SIZE, NOWHERE, Color::hex(0xffffff), &mut shaper, &mut ScrollStore::new(), &mut store, start + Duration::from_millis(ms));
+            let sin = scene.quads().find(|q| q.background.r == 1.).expect("bar").transform.sin;
+            (sin.asin().to_degrees(), moving)
+        };
+        assert_eq!(frame(0., true, 0), (0., false));
+        let (begin, moving) = frame(90., true, 10);
+        assert!(moving && begin.abs() < 1., "a change starts from where it was: {begin}");
+        let (mid, moving) = frame(90., true, 60);
+        assert!(moving && mid > 20. && mid < 80., "partway: {mid}");
+        let (end, moving) = frame(90., true, 200);
+        assert!((end - 90.).abs() < 0.01 && !moving, "arrived: {end}");
+        let (back, _) = frame(0., true, 210);
+        assert!(back > 80., "reversing starts from the current angle: {back}");
+        let (jump, moving) = frame(45., false, 220);
+        assert!((jump - 45.).abs() < 0.01 && !moving, "no id: instant");
     }
 
     #[test]

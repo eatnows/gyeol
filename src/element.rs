@@ -137,6 +137,8 @@ pub struct Style {
     pub inset_shadows: Capped<Shadow, MAX_SHADOWS>,
     pub backdrop_blur: Option<BackdropBlur>,
     pub border_width: f32,
+    /// Per-side border widths `[top, right, bottom, left]`; when set they replace `border_width`.
+    pub border_sides: Option<[f32; 4]>,
     pub border_color: Color,
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radii: [f32; 4],
@@ -149,15 +151,27 @@ pub struct Style {
     pub text_color: Option<Color>,
     pub text_size: Option<f32>,
     pub text_family: Option<&'static str>,
-    pub text_bold: Option<bool>,
+    /// CSS-style weight (400 regular, 700 bold); see [`Element::text_weight`].
+    pub text_weight: Option<u16>,
     pub text_italic: Option<bool>,
     /// Wrap this text element into several lines at the width layout gives it; see [`Element::wrap_text`].
     pub text_wrap: bool,
     pub cursor: Cursor,
+    /// Clockwise rotation in degrees about the element's center; see [`Element::rotate`].
+    pub rotate: f32,
+    /// Eases changes of `rotate` over this long; see [`Element::rotate_transition`].
+    pub rotate_transition: Option<std::time::Duration>,
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     /// Color of the scroll thumb drawn while the content overflows; none draws no thumb.
     pub scrollbar: Option<Color>,
+}
+
+impl Style {
+    /// The border widths in effect: `[top, right, bottom, left]`.
+    pub fn border_edges(&self) -> [f32; 4] {
+        self.border_sides.unwrap_or([self.border_width; 4])
+    }
 }
 
 impl Default for Style {
@@ -189,6 +203,7 @@ impl Default for Style {
             inset_shadows: Capped::default(),
             backdrop_blur: None,
             border_width: 0.,
+            border_sides: None,
             border_color: Color::TRANSPARENT,
             radii: [0.; 4],
             hover_background: None,
@@ -197,10 +212,12 @@ impl Default for Style {
             text_color: None,
             text_size: None,
             text_family: None,
-            text_bold: None,
+            text_weight: None,
             text_italic: None,
             text_wrap: false,
             cursor: Cursor::Default,
+            rotate: 0.,
+            rotate_transition: None,
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             scrollbar: None,
@@ -534,6 +551,16 @@ impl<S> Element<S> {
         self
     }
 
+    pub fn pl(mut self, v: f32) -> Self {
+        self.style.padding[3] = v;
+        self
+    }
+
+    pub fn pr(mut self, v: f32) -> Self {
+        self.style.padding[1] = v;
+        self
+    }
+
     pub fn m(mut self, all: f32) -> Self {
         self.style.margin = [all; 4];
         self
@@ -803,6 +830,16 @@ impl<S> Element<S> {
 
     pub fn border(mut self, width: f32, color: Color) -> Self {
         self.style.border_width = width;
+        self.style.border_sides = None;
+        self.style.border_color = color;
+        self
+    }
+
+    /// A border with a width per side, `[top, right, bottom, left]` like CSS `border-width: 0 1.5px 1.5px 0`
+    /// (a side of 0 has no border). Corners where a bordered side meets an unbordered one end square
+    /// edges; rounded corners keep the larger neighbouring width.
+    pub fn border_sides(mut self, widths: [f32; 4], color: Color) -> Self {
+        self.style.border_sides = Some(widths);
         self.style.border_color = color;
         self
     }
@@ -858,8 +895,14 @@ impl<S> Element<S> {
         self
     }
 
-    pub fn text_bold(mut self) -> Self {
-        self.style.text_bold = Some(true);
+    pub fn text_bold(self) -> Self {
+        self.text_weight(700)
+    }
+
+    /// CSS `font-weight` as a number (`500` medium, `600` semibold, `700` bold; `1..=1000`), inherited
+    /// by descendants. Variable fonts render the exact weight, others their nearest one.
+    pub fn text_weight(mut self, weight: u16) -> Self {
+        self.style.text_weight = Some(weight.clamp(1, 1000));
         self
     }
 
@@ -870,6 +913,27 @@ impl<S> Element<S> {
 
     pub fn cursor(mut self, cursor: Cursor) -> Self {
         self.style.cursor = cursor;
+        self
+    }
+
+    /// Turns the element clockwise by `degrees` about its center (CSS `transform: rotate(..)`). Layout
+    /// is unaffected: the element keeps its size and place in the flow, and only its paint and hit
+    /// area turn. Everything inside turns with it (text, icons, images, paths, borders, shadows), and
+    /// nested rotations add up. Pointer events and hover use the turned shape.
+    ///
+    /// Limits: clipping stays axis-aligned, so a turned element's own `overflow` is not applied to its
+    /// content; a backdrop blur is not applied to turned quads. Layout queries report the unturned box.
+    pub fn rotate(mut self, degrees: f32) -> Self {
+        self.style.rotate = degrees;
+        self
+    }
+
+    /// Eases changes of [`Element::rotate`] over `duration` instead of jumping (CSS
+    /// `transition: transform .15s`), smoothly from wherever the turn currently is. Needs
+    /// [`Element::id`] so the element is recognised from frame to frame; without an id the turn changes
+    /// at once. Frames are requested on their own while it moves.
+    pub fn rotate_transition(mut self, duration: std::time::Duration) -> Self {
+        self.style.rotate_transition = Some(duration);
         self
     }
 }

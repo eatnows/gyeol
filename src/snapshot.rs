@@ -524,8 +524,72 @@ mod tests {
 
     fn image_scene(buffer: &crate::ImageBuffer, origin: (f32, f32), zoom: f32, filter: crate::ImageFilter, clip: Option<Rect>) -> Scene {
         let mut scene = Scene::default();
-        scene.push_image(crate::ImageDraw { buffer: buffer.clone(), origin, zoom, filter, checkerboard: None, opacity: 1., clip });
+        scene.push_image(crate::ImageDraw { buffer: buffer.clone(), origin, zoom, filter, checkerboard: None, opacity: 1., clip, transform: Default::default() });
         scene
+    }
+
+    #[test]
+    fn borders_can_differ_per_side() {
+        let red = Color::hex(0xff0000);
+        let mut scene = Scene::default();
+        // Only the right (4) and bottom (2) sides are drawn; the fill stays transparent.
+        scene.push_quad(Quad::new(Rect::new(4., 4., 20., 20.), Color::TRANSPARENT).bordered_sides([0., 4., 2., 0.], red));
+        let Some(image) = render(&scene, (30., 30.), 1., solid(0xffffff)) else { return };
+        let white = [255, 255, 255, 255];
+        assert_eq!(image.pixel(21, 12), [255, 0, 0, 255], "right side, 4 wide");
+        assert_eq!(image.pixel(12, 22), [255, 0, 0, 255], "bottom side, 2 wide");
+        assert_eq!(image.pixel(12, 20), white, "above the 2px bottom border");
+        assert_eq!(image.pixel(18, 12), white, "left of the 4px right border");
+        assert_eq!(image.pixel(5, 12), white, "no left border");
+        assert_eq!(image.pixel(12, 5), white, "no top border");
+        // The same quad with a uniform border still paints a ring on every side.
+        let mut ring = Scene::default();
+        ring.push_quad(Quad::new(Rect::new(4., 4., 20., 20.), Color::TRANSPARENT).bordered(2., red));
+        let Some(image) = render(&ring, (30., 30.), 1., solid(0xffffff)) else { return };
+        assert_eq!([image.pixel(5, 12), image.pixel(12, 5), image.pixel(22, 12), image.pixel(12, 22)], [[255, 0, 0, 255]; 4]);
+        assert_eq!(image.pixel(12, 12), white);
+    }
+
+    #[test]
+    fn a_chevron_made_of_two_borders_turned_forty_five_degrees_points_down() {
+        // CSS: a 6x6 box with border-width 0 1.5px 1.5px 0, rotate(45deg): the corner points down.
+        let ink = Color::hex(0);
+        let mut scene = Scene::default();
+        let centre = (20., 20.);
+        scene.push_quad(Quad::new(Rect::new(17., 17., 6., 6.), Color::TRANSPARENT).bordered_sides([0., 1.5, 1.5, 0.], ink).transformed(crate::Transform::rotation(45., centre)));
+        let Some(image) = render(&scene, (40., 40.), 1., solid(0xffffff)) else { return };
+        assert!(image.pixel(20, 23)[0] < 100, "the point of the V sits below the center (its tip is at y 24.2)");
+        assert_eq!(image.pixel(20, 16), [255, 255, 255, 255], "nothing above it: the open side faces up");
+        assert!(image.pixel(16, 19)[0] < 200 && image.pixel(23, 19)[0] < 200, "both arms rise from the point");
+    }
+
+    #[test]
+    fn turned_quads_text_and_paths_are_drawn_rotated() {
+        use crate::{Path, Text, TextStyle, Transform};
+        let quarter = Transform::rotation(90., (20., 20.));
+        let mut scene = Scene::default();
+        // A wide bar turned a quarter about its center becomes a tall one.
+        scene.push_quad(Quad::new(Rect::new(5., 17., 30., 6.), Color::hex(0xff0000)).transformed(quarter));
+        let Some(image) = render(&scene, (40., 40.), 1., solid(0xffffff)) else { return };
+        assert_eq!(image.pixel(20, 6), [255, 0, 0, 255], "the turned bar reaches up");
+        assert_eq!(image.pixel(6, 20), [255, 255, 255, 255], "and no longer reaches left");
+
+        let mut scene = Scene::default();
+        scene.push_path(Path::stroke(Color::hex(0x0000ff), 4.).move_to(5., 20.).line_to(35., 20.).transformed(quarter));
+        let Some(image) = render(&scene, (40., 40.), 1., solid(0xffffff)) else { return };
+        assert_eq!(image.pixel(20, 6), [0, 0, 255, 255], "the turned stroke runs vertically");
+        assert_eq!(image.pixel(6, 20), [255, 255, 255, 255]);
+
+        let ink = |image: &Image, x0: u32, x1: u32| (0..40).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| image.pixel(x, y)[0] < 128).count();
+        let mut scene = Scene::default();
+        scene.push_text(Text::new((2., 14.), "HHHHHH", TextStyle::new(12.), Color::hex(0)).transformed(Transform::rotation(90., (20., 20.))));
+        let Some(image) = render(&scene, (40., 40.), 1., solid(0xffffff)) else { return };
+        let mut flat = Scene::default();
+        flat.push_text(Text::new((2., 14.), "HHHHHH", TextStyle::new(12.), Color::hex(0)));
+        let Some(plain) = render(&flat, (40., 40.), 1., solid(0xffffff)) else { return };
+        assert!(ink(&plain, 0, 40) > 0 && ink(&image, 0, 40) > 0, "both draw glyphs");
+        let rows = |image: &Image| (0..40).filter(|&y| (0..40).any(|x| image.pixel(x, y)[0] < 128)).count();
+        assert!(rows(&image) > 3 * rows(&plain), "a line of text turned a quarter spans many rows: {} vs {}", rows(&image), rows(&plain));
     }
 
     #[test]
@@ -567,6 +631,7 @@ mod tests {
             checkerboard: Some(crate::Checkerboard { light, dark, cell: 8. }),
             opacity: 1.,
             clip: None,
+            transform: Default::default(),
         });
         let Some(image) = render(&scene, (32., 32.), 1., solid(0x336699)) else { return };
         // Right half is transparent image: the checkerboard (cells of 8) shows, never the background.

@@ -56,6 +56,8 @@ pub(crate) struct Host<S: View> {
     laid: Option<Laid<S>>,
     mouse: (f32, f32),
     scroll: ScrollStore,
+    /// Rotations that are easing towards a new angle.
+    rotations: layout::RotateStore,
     /// The element a click started on; the click only counts if it also ends there.
     /// Where the press that may become a click landed: the bounds of its target, not its index, because
     /// the tree can change between press and release (a field losing focus adds or removes nodes).
@@ -96,7 +98,7 @@ impl<S: View> Host<S> {
     }
 
     pub fn new(state: S) -> Self {
-        Host { state, laid: None, mouse: (0., 0.), scroll: ScrollStore::new(), pressed: None, captured: None }
+        Host { state, laid: None, mouse: (0., 0.), scroll: ScrollStore::new(), rotations: layout::RotateStore::new(), pressed: None, captured: None }
     }
 }
 
@@ -122,7 +124,10 @@ impl<S: View> App for Host<S> {
         let now = cx.now();
         self.state.tick(now, cx);
         let root = self.state.view(cx);
-        let (laid, scene) = layout::layout_and_paint(root, cx.size(), self.mouse, self.state.background(), cx.shaper, &mut self.scroll);
+        let (laid, scene, animating) = layout::layout_and_paint_at(root, cx.size(), self.mouse, self.state.background(), cx.shaper, &mut self.scroll, &mut self.rotations, now);
+        if animating {
+            cx.request_redraw_after(std::time::Duration::from_millis(16));
+        }
         self.laid = Some(laid);
         scene
     }

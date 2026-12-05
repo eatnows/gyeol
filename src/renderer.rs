@@ -20,7 +20,8 @@ struct QuadInstance {
     background: [f32; 4],
     border_color: [f32; 4],
     radii: [f32; 4],
-    border_width: f32,
+    /// `[top, right, bottom, left]`.
+    border_widths: [f32; 4],
     /// `[offset, gradient layers, outer shadows, inset shadows]`: where this quad's records start in the
     /// frame's `extras` buffer, counted in `vec4`s, and how many of each follow, in that order.
     extras: [u32; 4],
@@ -28,6 +29,8 @@ struct QuadInstance {
     pad: f32,
     /// `[blur radius, saturate]`; only read when the quad has a backdrop blur.
     backdrop: [f32; 2],
+    /// `[cos, sin, tx, ty]` of the quad's [`Transform`](crate::Transform).
+    transform: [f32; 4],
 }
 
 /// `vec4`s one gradient layer takes in the extras buffer: 2 of geometry, 2 of stop positions, 8 colors.
@@ -98,10 +101,11 @@ impl QuadInstance {
             background: q.background.to_array(),
             border_color: q.border_color.to_array(),
             radii: q.corner_radii,
-            border_width: q.border_width,
+            border_widths: q.border_widths,
             extras: [offset, layers, q.shadows.len() as u32, q.inset_shadows.len() as u32],
             pad,
             backdrop: q.backdrop_blur.map_or([0.; 2], |b| [b.radius, b.saturate]),
+            transform: q.transform.to_array(),
         }
     }
 }
@@ -561,7 +565,8 @@ impl Renderer {
         for item in &scene.items {
             let (kind, range, clip) = match item {
                 Item::Quad(q) => {
-                    if let Some(blur) = q.backdrop_blur {
+                    // A turned quad's backdrop would need a turned blur region; it is drawn without the blur.
+                    if let Some(blur) = q.backdrop_blur.filter(|_| q.transform.is_identity()) {
                         let plan = plan_backdrop(q.bounds, q.clip, blur.radius, self.scale_factor, target_size);
                         if let Some(plan) = plan {
                             let at = backdrops.len() as u32;
@@ -870,12 +875,13 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
         return;
     }
     let mut at = None;
+    let turn = |p| path.transform.apply(p);
     for command in &path.commands {
         match *command {
             PathCommand::MoveTo(x, y) => at = Some((x, y)),
             PathCommand::LineTo(x, y) => {
                 if let Some(from) = at {
-                    push_segment(vertices, from, (x, y), path.width, path.color.to_array());
+                    push_segment(vertices, turn(from), turn((x, y)), path.width, path.color.to_array());
                 }
                 at = Some((x, y));
             }
@@ -887,7 +893,7 @@ fn tessellate_path(path: &Path, vertices: &mut Vec<PathVertex>) {
                     for i in 1..=12 {
                         let t = i as f32 / 12.;
                         let point = cubic(from, (cx0, cy0), (cx1, cy1), (x, y), t);
-                        push_segment(vertices, previous, point, path.width, path.color.to_array());
+                        push_segment(vertices, turn(previous), turn(point), path.width, path.color.to_array());
                         previous = point;
                     }
                 }
@@ -950,8 +956,8 @@ fn create_quad_pipeline(
                 array_stride: std::mem::size_of::<QuadInstance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32,
-                    6 => Uint32x4, 7 => Float32, 8 => Float32x2,
+                    0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+                    6 => Uint32x4, 7 => Float32, 8 => Float32x2, 9 => Float32x4,
                 ],
             })],
         },

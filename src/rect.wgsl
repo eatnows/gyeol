@@ -18,10 +18,17 @@ struct Instance {
     @location(2) background: vec4<f32>,
     @location(3) border_color: vec4<f32>,
     @location(4) radii: vec4<f32>, // top-left, top-right, bottom-right, bottom-left
-    @location(5) border_width: f32,
+    @location(5) border_widths: vec4<f32>, // top, right, bottom, left
     @location(6) extras: vec4<u32>, // offset into `extras`, gradient layers, outer shadows, inset shadows
     @location(7) pad: f32,          // how far the outer shadows reach past the box
+    @location(9) transform: vec4<f32>, // cos, sin, tx, ty: how the whole quad is turned
 };
+
+// The rigid transform `t` = (cos, sin, tx, ty) applied to a point.
+fn transform_point(t: vec4<f32>, p: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(t.x * p.x - t.y * p.y + t.z, t.y * p.x + t.x * p.y + t.w);
+}
+
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
@@ -30,7 +37,7 @@ struct VsOut {
     @location(2) background: vec4<f32>,
     @location(3) border_color: vec4<f32>,
     @location(4) radii: vec4<f32>,
-    @location(5) border_width: f32,
+    @location(5) border_widths: vec4<f32>,
     @location(6) @interpolate(flat) extras: vec4<u32>,
 };
 
@@ -43,7 +50,7 @@ fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
     let c = corners[index];
     // Grow the quad so the shadows, which spill past the box, have pixels to land on.
     let grown = inst.size + vec2<f32>(inst.pad, inst.pad) * 2.0;
-    let px = inst.pos - vec2<f32>(inst.pad, inst.pad) + c * grown;
+    let px = transform_point(inst.transform, inst.pos - vec2<f32>(inst.pad, inst.pad) + c * grown);
     var out: VsOut;
     out.position = vec4<f32>(px.x / globals.viewport.x * 2.0 - 1.0, 1.0 - px.y / globals.viewport.y * 2.0, 0.0, 1.0);
     out.local = (c - vec2<f32>(0.5, 0.5)) * grown;
@@ -51,7 +58,7 @@ fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
     out.background = inst.background;
     out.border_color = inst.border_color;
     out.radii = inst.radii;
-    out.border_width = inst.border_width;
+    out.border_widths = inst.border_widths;
     out.extras = inst.extras;
     return out;
 }
@@ -156,9 +163,21 @@ fn gradient_layer(base: u32, p: vec2<f32>) -> vec4<f32> {
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d = sd_shape(in.local, in.size, in.radii);
     let outer = clamp(0.5 - d * globals.scale, 0.0, 1.0);
-    let inner = clamp(0.5 - (d + in.border_width) * globals.scale, 0.0, 1.0);
-    let ring = outer - inner;
     let half_size = in.size * 0.5;
+    // The padding box: the box shrunk by each side's border width. Its corners are the outer radius
+    // less the wider of the two borders they sit between.
+    let bw = in.border_widths;
+    let inner_center = vec2<f32>(bw.w - bw.y, bw.x - bw.z) * 0.5;
+    let inner_half = max(half_size - vec2<f32>(bw.w + bw.y, bw.x + bw.z) * 0.5, vec2<f32>(0.0, 0.0));
+    let widest = max(max(bw.x, bw.y), max(bw.z, bw.w));
+    let left = in.local.x < 0.0;
+    let top = in.local.y < 0.0;
+    let side_x = select(bw.y, bw.w, left);
+    let side_y = select(bw.z, bw.x, top);
+    let inner_radius = max(radius_at(in.local, in.size, in.radii) - max(side_x, side_y), 0.0);
+    let inner_d = sd_round_box(in.local - inner_center, inner_half, min(inner_radius, min(inner_half.x, inner_half.y)));
+    let inner = clamp(0.5 - inner_d * globals.scale, 0.0, 1.0);
+    let ring = outer - min(inner, outer);
     let layers = in.extras.y;
     let outer_shadows = in.extras.x + layers * 12u;
     let inset_shadows = outer_shadows + in.extras.z * 2u;
@@ -177,9 +196,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let shadow = extras[inset_shadows + k * 2u];
         let color = extras[inset_shadows + k * 2u + 1u];
         let p = in.local - shadow.xy;
-        let inset = in.border_width + shadow.w;
-        let corner = max(radius_at(p, in.size, in.radii) - inset, 0.0);
-        let hole = shadow_cover(p, half_size - vec2<f32>(inset, inset), corner, shadow.z);
+        let corner = max(radius_at(p, in.size, in.radii) - widest - shadow.w, 0.0);
+        let hole = shadow_cover(p - inner_center, inner_half - vec2<f32>(shadow.w, shadow.w), corner, shadow.z);
         let s = color.a * (1.0 - hole) * inner;
         fill = vec4<f32>(color.rgb * s, s) + fill * (1.0 - s);
     }

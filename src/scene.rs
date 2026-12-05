@@ -68,6 +68,56 @@ impl Rect {
     }
 }
 
+/// A rotation about some point, as the rigid map `p -> R p + t` (no scaling or skew). Items carry one
+/// to be drawn turned; [`Transform::IDENTITY`] draws them where they are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub cos: f32,
+    pub sin: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Transform::IDENTITY
+    }
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform { cos: 1., sin: 0., tx: 0., ty: 0. };
+
+    /// Turns clockwise by `degrees` (y grows downwards, like CSS `rotate()`) about `pivot`.
+    pub fn rotation(degrees: f32, pivot: (f32, f32)) -> Transform {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Transform { cos, sin, tx: pivot.0 - (cos * pivot.0 - sin * pivot.1), ty: pivot.1 - (sin * pivot.0 + cos * pivot.1) }
+    }
+
+    pub fn is_identity(&self) -> bool {
+        *self == Transform::IDENTITY
+    }
+
+    pub fn apply(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        (self.cos * x - self.sin * y + self.tx, self.sin * x + self.cos * y + self.ty)
+    }
+
+    /// Where a point that was drawn at `pos` came from: the inverse of [`Transform::apply`].
+    pub fn unapply(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let (dx, dy) = (x - self.tx, y - self.ty);
+        (self.cos * dx + self.sin * dy, -self.sin * dx + self.cos * dy)
+    }
+
+    /// The transform that applies `inner` first, then `self`.
+    pub fn then_after(&self, inner: &Transform) -> Transform {
+        let (tx, ty) = self.apply((inner.tx, inner.ty));
+        Transform { cos: self.cos * inner.cos - self.sin * inner.sin, sin: self.sin * inner.cos + self.cos * inner.sin, tx, ty }
+    }
+
+    pub(crate) fn to_array(self) -> [f32; 4] {
+        [self.cos, self.sin, self.tx, self.ty]
+    }
+}
+
 /// Most color stops in one [`Gradient`]; extra stops are ignored.
 pub const MAX_GRADIENT_STOPS: usize = 8;
 /// Most gradient layers on one [`Quad`]; extra layers are ignored.
@@ -315,16 +365,27 @@ pub struct Quad {
     /// Blurs and saturates what is behind the quad; the fill (usually translucent) is drawn over it.
     pub backdrop_blur: Option<BackdropBlur>,
     pub border_color: Color,
+    /// The widest border side (the width, when all four are equal).
     pub border_width: f32,
+    /// Border widths per side: top, right, bottom, left.
+    pub border_widths: [f32; 4],
     /// Corner radii: top-left, top-right, bottom-right, bottom-left.
     pub corner_radii: [f32; 4],
     /// Only the part inside this rectangle is drawn.
     pub clip: Option<Rect>,
+    /// Turns the whole quad (border, gradients, shadows included). The clip stays axis-aligned and a
+    /// backdrop blur is not applied to a turned quad.
+    pub transform: Transform,
 }
 
 impl Quad {
     pub fn new(bounds: Rect, background: Color) -> Quad {
-        Quad { bounds, background, gradients: Capped::default(), shadows: Capped::default(), inset_shadows: Capped::default(), backdrop_blur: None, border_color: Color::TRANSPARENT, border_width: 0., corner_radii: [0.; 4], clip: None }
+        Quad { bounds, background, gradients: Capped::default(), shadows: Capped::default(), inset_shadows: Capped::default(), backdrop_blur: None, border_color: Color::TRANSPARENT, border_width: 0., border_widths: [0.; 4], corner_radii: [0.; 4], clip: None, transform: Transform::IDENTITY }
+    }
+
+    pub fn transformed(mut self, transform: Transform) -> Quad {
+        self.transform = transform;
+        self
     }
 
     pub fn rounded(mut self, radius: f32) -> Quad {
@@ -337,8 +398,14 @@ impl Quad {
         self
     }
 
-    pub fn bordered(mut self, width: f32, color: Color) -> Quad {
-        self.border_width = width;
+    pub fn bordered(self, width: f32, color: Color) -> Quad {
+        self.bordered_sides([width; 4], color)
+    }
+
+    /// A border of a different width on each side: `[top, right, bottom, left]` (CSS order).
+    pub fn bordered_sides(mut self, widths: [f32; 4], color: Color) -> Quad {
+        self.border_width = widths.into_iter().fold(0., f32::max);
+        self.border_widths = widths;
         self.border_color = color;
         self
     }
@@ -410,14 +477,21 @@ pub struct Text {
     pub clip: Option<Rect>,
     /// Wraps the text into lines at most this wide; `None` draws it on one line.
     pub wrap_width: Option<f32>,
+    /// Turns the text as a whole.
+    pub transform: Transform,
 }
 
 impl Text {
     pub fn new(origin: (f32, f32), content: impl Into<String>, style: impl Into<TextStyle>, color: Color) -> Text {
-        Text { origin, content: content.into(), style: style.into(), color, clip: None, wrap_width: None }
+        Text { origin, content: content.into(), style: style.into(), color, clip: None, wrap_width: None, transform: Transform::IDENTITY }
     }
 
     /// Wraps the text at `width` logical pixels (see [`Shaper::wrapped_size`](crate::Shaper::wrapped_size)).
+    pub fn transformed(mut self, transform: Transform) -> Text {
+        self.transform = transform;
+        self
+    }
+
     pub fn wrapped(mut self, width: Option<f32>) -> Text {
         self.wrap_width = width;
         self
@@ -446,11 +520,13 @@ pub struct Path {
     pub width: f32,
     /// Only the part inside this rectangle is drawn.
     pub clip: Option<Rect>,
+    /// Turns the path.
+    pub transform: Transform,
 }
 
 impl Path {
     pub fn stroke(color: Color, width: f32) -> Path {
-        Path { commands: Vec::new(), color, width, clip: None }
+        Path { commands: Vec::new(), color, width, clip: None, transform: Transform::IDENTITY }
     }
 
     pub fn move_to(mut self, x: f32, y: f32) -> Self {
@@ -470,6 +546,11 @@ impl Path {
 
     pub fn clipped(mut self, clip: Option<Rect>) -> Self {
         self.clip = clip;
+        self
+    }
+
+    pub fn transformed(mut self, transform: Transform) -> Self {
+        self.transform = transform;
         self
     }
 
@@ -558,6 +639,21 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rotation_turns_clockwise_about_its_pivot_and_composes() {
+        let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+        let quarter = Transform::rotation(90., (10., 10.));
+        assert!(close(quarter.apply((20., 10.)), (10., 20.)), "y grows down, so 90 degrees takes right to down");
+        assert!(close(quarter.apply((10., 10.)), (10., 10.)), "the pivot stays");
+        assert!(close(quarter.unapply(quarter.apply((3., 7.))), (3., 7.)));
+        assert!(Transform::rotation(0., (5., 5.)).is_identity());
+        let (outer, inner) = (Transform::rotation(30., (0., 0.)), Transform::rotation(45., (10., 4.)));
+        let both = outer.then_after(&inner);
+        assert!(close(both.apply((7., 2.)), outer.apply(inner.apply((7., 2.)))));
+        let undone = Transform::rotation(-45., (3., 3.)).then_after(&Transform::rotation(45., (3., 3.)));
+        assert!(close(undone.apply((9., 1.)), (9., 1.)), "opposite turns cancel");
+    }
 
     #[test]
     fn a_quad_gradient_is_recorded_and_defaults_to_none() {

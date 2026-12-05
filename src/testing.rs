@@ -1136,6 +1136,42 @@ mod maximize_tests {
 }
 
 #[cfg(test)]
+mod rotate_tests {
+    use super::*;
+    use crate::{div, Color, ElementId, Cx, Element};
+
+    struct Chevron {
+        open: bool,
+    }
+
+    impl View for Chevron {
+        fn view(&self, _cx: &mut Cx) -> Element<Self> {
+            let arrow = div().id(ElementId::new("arrow")).w(20.).h(20.).bg(Color::hex(0xff0000)).rotate(if self.open { 90. } else { 0. }).rotate_transition(Duration::from_millis(150));
+            div().child(arrow).child(div().w(50.).h(20.).on_click(|s: &mut Chevron, _| s.open = !s.open))
+        }
+    }
+
+    fn angle(h: &TestHost<Chevron>) -> f32 {
+        h.scene().quads().find(|q| q.background.r == 1.).expect("arrow").transform.sin.asin().to_degrees()
+    }
+
+    #[test]
+    fn a_rotation_transition_keeps_asking_for_frames_until_it_arrives() {
+        let mut h = TestHost::new(Chevron { open: false }, (100., 100.));
+        assert_eq!(angle(&h), 0.);
+        h.state_mut().open = true;
+        h.frame();
+        assert!(angle(&h) < 1., "the first frame of the change has barely moved");
+        h.advance(Duration::from_millis(75));
+        let mid = angle(&h);
+        assert!(mid > 20. && mid < 70., "halfway through: {mid}");
+        h.advance(Duration::from_millis(200));
+        assert!((angle(&h) - 90.).abs() < 0.01, "arrived without any input");
+        assert!(h.wake_at.is_none(), "and stopped asking for frames");
+    }
+}
+
+#[cfg(test)]
 mod focus_click_tests {
     use super::*;
     use crate::{div, text, text_input, Cx, Element, InputStyle, TextInput};

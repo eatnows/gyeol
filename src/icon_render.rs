@@ -18,6 +18,7 @@ struct IconInstance {
     pos: [f32; 2],
     size: [f32; 2],
     color: [f32; 4],
+    transform: [f32; 4],
 }
 
 /// Rasterizes `data` into a `width` x `height` coverage image (one byte per pixel, rows from the top).
@@ -109,7 +110,7 @@ impl IconRenderer {
             bind_group_layouts: &[Some(globals_layout), Some(tex_layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gyeol icon pipeline"),
             layout: Some(&layout),
@@ -199,7 +200,7 @@ impl IconRenderer {
         });
         entry.last_used = frame;
         self.draws.push(key);
-        self.frame_instances.push(IconInstance { pos: [x / scale, y / scale], size: [w as f32 / scale, h as f32 / scale], color: icon.color.to_array() });
+        self.frame_instances.push(IconInstance { pos: [x / scale, y / scale], size: [w as f32 / scale, h as f32 / scale], color: icon.color.to_array(), transform: icon.transform.to_array() });
         Some(self.draws.len() as u32 - 1)
     }
 

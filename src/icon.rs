@@ -115,11 +115,18 @@ pub struct Icon {
     pub color: Color,
     /// Only the part inside this rectangle is drawn.
     pub clip: Option<Rect>,
+    /// Turns the icon.
+    pub transform: crate::scene::Transform,
 }
 
 impl Icon {
     pub fn new(data: Arc<IconData>, bounds: Rect, color: Color) -> Icon {
-        Icon { data, bounds, color, clip: None }
+        Icon { data, bounds, color, clip: None, transform: crate::scene::Transform::IDENTITY }
+    }
+
+    pub fn transformed(mut self, transform: crate::scene::Transform) -> Icon {
+        self.transform = transform;
+        self
     }
 
     pub fn clipped(mut self, clip: Option<Rect>) -> Icon {
