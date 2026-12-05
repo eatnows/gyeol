@@ -1,0 +1,62 @@
+name: Bug report
+description: Something doesn't work as documented, panics, or renders wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [existing issues](../issues) first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: A short Rust snippet, or an example under `examples/` that shows the problem. A headless `testing` snippet is ideal.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, panic output or screenshot
+      description: Run with `RUST_BACKTRACE=1` for panics. Paste text, or drag in an image.
+  - type: input
+    id: version
+    attributes:
+      label: gyeol version or commit
+      placeholder: "0.0.1, or a git SHA"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: "macOS 15.2 (Apple Silicon)"
+    validations:
+      required: true
+  - type: input
+    id: rustc
+    attributes:
+      label: Rust toolchain
+      description: Output of `rustc -V`.
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU / display (if rendering related)
+      placeholder: "Apple M2, built-in Retina display, 2x scale"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I can reproduce this on the latest `dev` branch.
