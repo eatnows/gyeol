@@ -63,12 +63,23 @@ pub(crate) struct Host<S: View> {
     /// The Tab stop with keyboard focus, and whether the keyboard (not the mouse) put it there.
     focus: Option<crate::element::ElementId>,
     focus_visible: bool,
-    /// The element a click started on; the click only counts if it also ends there.
-    /// Where the press that may become a click landed: the bounds of its target, not its index, because
-    /// the tree can change between press and release (a field losing focus adds or removes nodes).
-    pressed: Option<crate::scene::Rect>,
+    /// The element a click started on. Anonymous elements fall back to their bounds.
+    pressed: Option<ClickTarget>,
     /// The element a mouse press is being dragged from.
     captured: Option<(Capture, MouseButton, u32)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ClickTarget {
+    Id(crate::element::ElementId),
+    Bounds(crate::scene::Rect),
+}
+
+fn click_target<S>(laid: &Laid<S>, index: usize) -> ClickTarget {
+    match laid.key_of(index) {
+        Capture::Id(id) => ClickTarget::Id(id),
+        Capture::Index(..) => ClickTarget::Bounds(laid.bounds_of(index)),
+    }
 }
 
 impl<S: View> Host<S> {
@@ -235,7 +246,7 @@ impl<S: View> Host<S> {
                     handler(&mut self.state, cx);
                 }
                 if button == MouseButton::Left {
-                    self.pressed = laid.click_target(pos).map(|i| laid.bounds_of(i));
+                    self.pressed = laid.click_target(pos).map(|i| click_target(laid, i));
                     self.press = Some(pos);
                     // A click focuses the Tab stop under it (without the keyboard ring), or nothing.
                     self.focus = laid.focus_target(pos);
@@ -271,7 +282,7 @@ impl<S: View> Host<S> {
                 }
                 if button == MouseButton::Left {
                     let target = laid.click_target(pos);
-                    if target.is_some() && target.map(|i| laid.bounds_of(i)) == self.pressed {
+                    if target.is_some() && target.map(|i| click_target(laid, i)) == self.pressed {
                         if let Some(handler) = target.and_then(|i| laid.handler(i)) {
                             handler(&mut self.state, cx);
                         }
