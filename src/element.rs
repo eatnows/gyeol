@@ -6,10 +6,12 @@
 use std::hash::{Hash, Hasher};
 
 use crate::{
-    icon::IconData,
     event::{Modifiers, MouseButton},
+    icon::IconData,
     pointer::PointerKind,
-    scene::{BackdropBlur, Capped, Color, Gradient, Path, Shadow, MAX_GRADIENT_LAYERS, MAX_SHADOWS},
+    scene::{
+        BackdropBlur, Capped, Color, Gradient, MAX_GRADIENT_LAYERS, MAX_SHADOWS, Path, Shadow,
+    },
     shell::Cx,
 };
 
@@ -66,7 +68,11 @@ pub enum Overflow {
 impl Overflow {
     /// Clipping applies on both axes, so an axis left visible becomes hidden.
     fn max_hidden(self) -> Overflow {
-        if self == Overflow::Visible { Overflow::Hidden } else { self }
+        if self == Overflow::Visible {
+            Overflow::Hidden
+        } else {
+            self
+        }
     }
 }
 
@@ -371,12 +377,30 @@ pub struct Element<S> {
 
 /// A container. Children stack vertically; call [`Element::row`] for a horizontal row.
 pub fn div<S>() -> Element<S> {
-    Element { id: None, style: Style::default(), kind: Kind::Div(Vec::new()), on_click: None, on_mouse_down: None, on_drag: None, on_mouse_up: None, on_mouse_down_outside: None }
+    Element {
+        id: None,
+        style: Style::default(),
+        kind: Kind::Div(Vec::new()),
+        on_click: None,
+        on_mouse_down: None,
+        on_drag: None,
+        on_mouse_up: None,
+        on_mouse_down_outside: None,
+    }
 }
 
 /// A single line of text, in the size and color inherited from its parents.
 pub fn text<S>(content: impl Into<String>) -> Element<S> {
-    Element { id: None, style: Style::default(), kind: Kind::Text(content.into()), on_click: None, on_mouse_down: None, on_drag: None, on_mouse_up: None, on_mouse_down_outside: None }
+    Element {
+        id: None,
+        style: Style::default(),
+        kind: Kind::Text(content.into()),
+        on_click: None,
+        on_mouse_down: None,
+        on_drag: None,
+        on_mouse_up: None,
+        on_mouse_down_outside: None,
+    }
 }
 
 /// A layout element that paints stroked paths in its own local coordinate system.
@@ -384,7 +408,16 @@ pub fn text<S>(content: impl Into<String>) -> Element<S> {
 /// Paths are moved to the element's top-left after layout, so they naturally participate in
 /// absolute positioning, scrolling and clipping like any other element.
 pub fn paths<S>(items: Vec<Path>) -> Element<S> {
-    Element { id: None, style: Style::default(), kind: Kind::Paths(items), on_click: None, on_mouse_down: None, on_drag: None, on_mouse_up: None, on_mouse_down_outside: None }
+    Element {
+        id: None,
+        style: Style::default(),
+        kind: Kind::Paths(items),
+        on_click: None,
+        on_mouse_down: None,
+        on_drag: None,
+        on_mouse_up: None,
+        on_mouse_down_outside: None,
+    }
 }
 
 /// A vector icon, drawn crisply at any size and device scale in the text color it inherits (SVG
@@ -405,7 +438,16 @@ pub fn icon_from<S>(data: std::sync::Arc<IconData>) -> Element<S> {
     let mut style = Style::default();
     style.width = Length::Px(data.view_box.w);
     style.height = Length::Px(data.view_box.h);
-    Element { id: None, style, kind: Kind::Icon(data), on_click: None, on_mouse_down: None, on_drag: None, on_mouse_up: None, on_mouse_down_outside: None }
+    Element {
+        id: None,
+        style,
+        kind: Kind::Icon(data),
+        on_click: None,
+        on_mouse_down: None,
+        on_drag: None,
+        on_mouse_up: None,
+        on_mouse_down_outside: None,
+    }
 }
 
 /// A pixel image the app owns, drawn with the zoom, pan and sampling of `view` and clipped to the
@@ -416,12 +458,24 @@ pub fn icon_from<S>(data: std::sync::Arc<IconData>) -> Element<S> {
 /// ```ignore
 /// image_surface(&self.canvas, self.view).w(600.).h(400.).on_drag(|s, _, e| { /* e.local -> pixel */ })
 /// ```
-pub fn image_surface<S>(buffer: &crate::image::ImageBuffer, view: crate::image::ImageView) -> Element<S> {
+pub fn image_surface<S>(
+    buffer: &crate::image::ImageBuffer,
+    view: crate::image::ImageView,
+) -> Element<S> {
     let mut style = Style::default();
     let (w, h) = buffer.size();
     style.width = Length::Px(w as f32);
     style.height = Length::Px(h as f32);
-    Element { id: None, style, kind: Kind::Image(buffer.clone(), view), on_click: None, on_mouse_down: None, on_drag: None, on_mouse_up: None, on_mouse_down_outside: None }
+    Element {
+        id: None,
+        style,
+        kind: Kind::Image(buffer.clone(), view),
+        on_click: None,
+        on_mouse_down: None,
+        on_drag: None,
+        on_mouse_up: None,
+        on_mouse_down_outside: None,
+    }
 }
 
 impl<S> Element<S> {
@@ -458,7 +512,10 @@ impl<S> Element<S> {
     /// its own). If the element also has [`Element::on_drag`] or [`Element::on_mouse_up`], it then
     /// receives the mouse until the button is released, even outside its bounds. Such elements need
     /// an [`Element::id`] so the drag survives the tree being rebuilt each frame.
-    pub fn on_mouse_down(mut self, handler: impl Fn(&mut S, &mut Cx, MouseEvent) + 'static) -> Self {
+    pub fn on_mouse_down(
+        mut self,
+        handler: impl Fn(&mut S, &mut Cx, MouseEvent) + 'static,
+    ) -> Self {
         self.on_mouse_down = Some(Box::new(handler));
         self
     }
@@ -775,7 +832,9 @@ impl<S> Element<S> {
     pub fn bg_gradient(mut self, angle: f32, from: Color, to: Color) -> Self {
         self.style.background = None;
         self.style.gradients.clear();
-        self.style.gradients.push(Gradient::linear(angle).stop(from).stop(to));
+        self.style
+            .gradients
+            .push(Gradient::linear(angle).stop(from).stop(to));
         self
     }
 
@@ -817,7 +876,9 @@ impl<S> Element<S> {
     /// set so far. For a spread or several use [`Element::inset_shadow_layer`] / [`Element::inset_shadows`].
     pub fn inset_shadow(mut self, x: f32, y: f32, blur: f32, color: Color) -> Self {
         self.style.inset_shadows.clear();
-        self.style.inset_shadows.push(Shadow::new(x, y, blur, 0., color));
+        self.style
+            .inset_shadows
+            .push(Shadow::new(x, y, blur, 0., color));
         self
     }
 

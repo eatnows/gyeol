@@ -6,7 +6,7 @@ use crate::{
     layout::{self, Capture, Laid, ScrollStore},
     list::ScrollInfo,
     scene::{Color, Scene},
-    shell::{run_with, App, Cx, WindowOptions},
+    shell::{App, Cx, WindowOptions, run_with},
 };
 
 /// How far one notch of a mouse wheel scrolls, in logical pixels.
@@ -74,9 +74,20 @@ pub(crate) struct Host<S: View> {
 impl<S: View> Host<S> {
     /// Scroll positions and viewport sizes, for the app to build only what is visible and to reveal things.
     fn scroll_snapshot(&self) -> std::collections::HashMap<crate::element::ElementId, ScrollInfo> {
-        let Some(laid) = &self.laid else { return Default::default() };
+        let Some(laid) = &self.laid else {
+            return Default::default();
+        };
         laid.viewports()
-            .map(|(id, viewport)| (id, ScrollInfo { offset: self.scroll.get(&id).copied().unwrap_or_default(), viewport: (viewport.w, viewport.h), origin: (viewport.x, viewport.y) }))
+            .map(|(id, viewport)| {
+                (
+                    id,
+                    ScrollInfo {
+                        offset: self.scroll.get(&id).copied().unwrap_or_default(),
+                        viewport: (viewport.w, viewport.h),
+                        origin: (viewport.x, viewport.y),
+                    },
+                )
+            })
             .collect()
     }
 
@@ -88,10 +99,18 @@ impl<S: View> Host<S> {
     fn apply_reveals(&mut self, reveals: Vec<(crate::element::ElementId, crate::scene::Rect)>) {
         let Some(laid) = &self.laid else { return };
         for (id, region) in reveals {
-            let Some((viewport, max)) = laid.scroll_limits(id) else { continue };
+            let Some((viewport, max)) = laid.scroll_limits(id) else {
+                continue;
+            };
             let entry = self.scroll.entry(id).or_insert((0., 0.));
             let reveal = |offset: f32, start: f32, len: f32, view: f32, max: f32| {
-                let target = if start < offset { start } else if start + len > offset + view { start + len - view } else { offset };
+                let target = if start < offset {
+                    start
+                } else if start + len > offset + view {
+                    start + len - view
+                } else {
+                    offset
+                };
                 // Not clamped to the old layout's end: content that grew this event (typing at the end of
                 // a text field) is not laid out yet, and layout clamps the offset again anyway.
                 let _ = max;
@@ -103,7 +122,18 @@ impl<S: View> Host<S> {
     }
 
     pub fn new(state: S) -> Self {
-        Host { state, laid: None, mouse: (0., 0.), scroll: ScrollStore::new(), rotations: layout::TransformStore::new(), press: None, focus: None, focus_visible: false, pressed: None, captured: None }
+        Host {
+            state,
+            laid: None,
+            mouse: (0., 0.),
+            scroll: ScrollStore::new(),
+            rotations: layout::TransformStore::new(),
+            press: None,
+            focus: None,
+            focus_visible: false,
+            pressed: None,
+            captured: None,
+        }
     }
 }
 
@@ -129,7 +159,20 @@ impl<S: View> App for Host<S> {
         let now = cx.now();
         self.state.tick(now, cx);
         let root = self.state.view(cx);
-        let (laid, scene, animating) = layout::layout_and_paint_at(root, cx.size(), layout::Interaction { mouse: self.mouse, press: self.press, focus_ring: self.focus.filter(|_| self.focus_visible) }, self.state.background(), cx.shaper, &mut self.scroll, &mut self.rotations, now);
+        let (laid, scene, animating) = layout::layout_and_paint_at(
+            root,
+            cx.size(),
+            layout::Interaction {
+                mouse: self.mouse,
+                press: self.press,
+                focus_ring: self.focus.filter(|_| self.focus_visible),
+            },
+            self.state.background(),
+            cx.shaper,
+            &mut self.scroll,
+            &mut self.rotations,
+            now,
+        );
         if animating {
             cx.request_redraw_after(std::time::Duration::from_millis(16));
         }
@@ -147,11 +190,26 @@ impl<S: View> Host<S> {
         let (pointer, pointer_pressure, tilt) = cx.pointer_state(true);
         let (_, released_pressure, _) = cx.pointer_state(false);
         // `pressed`: whether a button is down at this event (a mouse reports 1 then, a pen its own pressure).
-        let mouse_event = |i: usize, pos: (f32, f32), button: MouseButton, click_count: u32, pressed: bool| {
-            let b = laid.bounds_of(i);
-            let pressure = if pressed { pointer_pressure } else { released_pressure };
-            MouseEvent { pos, local: (pos.0 - b.x, pos.1 - b.y), size: (b.w, b.h), button, pointer, pressure, tilt, click_count, modifiers }
-        };
+        let mouse_event =
+            |i: usize, pos: (f32, f32), button: MouseButton, click_count: u32, pressed: bool| {
+                let b = laid.bounds_of(i);
+                let pressure = if pressed {
+                    pointer_pressure
+                } else {
+                    released_pressure
+                };
+                MouseEvent {
+                    pos,
+                    local: (pos.0 - b.x, pos.1 - b.y),
+                    size: (b.w, b.h),
+                    button,
+                    pointer,
+                    pressure,
+                    tilt,
+                    click_count,
+                    modifiers,
+                }
+            };
         match event {
             Event::MouseMoved { pos } => {
                 self.mouse = pos;
@@ -159,12 +217,20 @@ impl<S: View> Host<S> {
                 if let Some((capture, button, click_count)) = self.captured {
                     if let Some(i) = laid.resolve(capture) {
                         if let Some(handler) = laid.on_drag(i) {
-                            handler(&mut self.state, cx, mouse_event(i, pos, button, click_count, true));
+                            handler(
+                                &mut self.state,
+                                cx,
+                                mouse_event(i, pos, button, click_count, true),
+                            );
                         }
                     }
                 }
             }
-            Event::MousePressed { button, pos, click_count } => {
+            Event::MousePressed {
+                button,
+                pos,
+                click_count,
+            } => {
                 for handler in laid.outside_handlers(pos) {
                     handler(&mut self.state, cx);
                 }
@@ -177,7 +243,11 @@ impl<S: View> Host<S> {
                 }
                 if let Some(i) = laid.press_target(pos) {
                     if let Some(handler) = laid.on_mouse_down(i) {
-                        handler(&mut self.state, cx, mouse_event(i, pos, button, click_count, true));
+                        handler(
+                            &mut self.state,
+                            cx,
+                            mouse_event(i, pos, button, click_count, true),
+                        );
                     }
                     if laid.captures(i) {
                         self.captured = Some((laid.key_of(i), button, click_count));
@@ -185,11 +255,17 @@ impl<S: View> Host<S> {
                 }
             }
             Event::MouseReleased { button, pos } => {
-                if let Some((capture, _, click_count)) = self.captured.filter(|(_, b, _)| *b == button) {
+                if let Some((capture, _, click_count)) =
+                    self.captured.filter(|(_, b, _)| *b == button)
+                {
                     self.captured = None;
                     if let Some(i) = laid.resolve(capture) {
                         if let Some(handler) = laid.on_mouse_up(i) {
-                            handler(&mut self.state, cx, mouse_event(i, pos, button, click_count, false));
+                            handler(
+                                &mut self.state,
+                                cx,
+                                mouse_event(i, pos, button, click_count, false),
+                            );
                         }
                     }
                 }
@@ -204,7 +280,10 @@ impl<S: View> Host<S> {
                     self.press = None;
                 }
             }
-            Event::KeyDown { key: Key::Named(NamedKey::Tab), .. } => {
+            Event::KeyDown {
+                key: Key::Named(NamedKey::Tab),
+                ..
+            } => {
                 let order = laid.focus_order();
                 let at = self.focus.and_then(|f| order.iter().position(|k| *k == f));
                 let back = cx.modifiers.shift;
@@ -219,7 +298,9 @@ impl<S: View> Host<S> {
                     self.focus_visible = true;
                 }
             }
-            Event::KeyDown { key, repeat: false, .. } if matches!(key, Key::Named(NamedKey::Enter)) || key == Key::Char(" ".into()) => {
+            Event::KeyDown {
+                key, repeat: false, ..
+            } if matches!(key, Key::Named(NamedKey::Enter)) || key == Key::Char(" ".into()) => {
                 if let Some(handler) = self.focus.and_then(|f| laid.focus_click(f)) {
                     handler(&mut self.state, cx);
                 }

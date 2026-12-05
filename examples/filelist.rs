@@ -1,6 +1,6 @@
 //! Phase 3: a list of 100,000 rows that scrolls smoothly because only the visible rows are built.
 //! Scroll with the wheel or trackpad; click a row to select it.
-use gyeol::{div, run_view, text, uniform_list, Color, Cx, Element, View};
+use gyeol::{Color, Cx, Element, View, div, run_view, text, uniform_list};
 
 const ROWS: usize = 100_000;
 const ROW_H: f32 = 26.;
@@ -11,7 +11,11 @@ struct Files {
 
 fn name(i: usize) -> String {
     let dirs = ["core", "ui", "editor", "git", "project", "text"];
-    format!("crates/{}/src/module_{}/file_{i}.rs", dirs[i % dirs.len()], i / 50)
+    format!(
+        "crates/{}/src/module_{}/file_{i}.rs",
+        dirs[i % dirs.len()],
+        i / 50
+    )
 }
 
 impl View for Files {
@@ -40,7 +44,11 @@ impl View for Files {
             Some(i) => div()
                 .gap(6.)
                 .child(text(name(i)).text_size(16.).text_color(ink))
-                .child(text(format!("row {i} of {ROWS}")).text_size(13.).text_color(dim)),
+                .child(
+                    text(format!("row {i} of {ROWS}"))
+                        .text_size(13.)
+                        .text_color(dim),
+                ),
             None => div().child(text("Select a file").text_size(14.).text_color(dim)),
         };
 

@@ -1,0 +1,31 @@
+# Contributing
+
+```sh
+cargo test --lib --examples --all-features   # same as CI
+cargo clippy --all-targets --all-features
+cargo fmt
+```
+
+- Logic goes through the headless harness in `src/testing.rs`; add a test next to the code you change.
+- Visual changes: `cargo run --example snapshot --features snapshot` renders to PNG.
+- Commit messages: short imperative subject (`Add …`, `Fix …`).
+- By contributing you agree your work is licensed `MIT OR Apache-2.0`, like the rest of the crate.
+
+## Workflow
+
+`main` is the only long-lived branch and is always releasable. Branch from `main`, open a pull request against `main`, and it is **squash-merged** once the `test` check passes.
+
+## Commit messages and PR titles
+
+Use [Conventional Commits](https://www.conventionalcommits.org). The PR title becomes the commit on `main` and decides the next version:
+
+| Title | Effect (before 1.0) |
+|---|---|
+| `feat: …` | minor bump (`0.1.0` → `0.2.0`) |
+| `fix: …`, `perf: …` | patch bump |
+| `feat!: …` or a `BREAKING CHANGE:` footer | minor bump (major once ≥ 1.0) |
+| `docs:`, `test:`, `refactor:`, `chore:`, `ci:` | no release on their own |
+
+## Releases
+
+Releases are automated by [release-please](https://github.com/googleapis/release-please). After merges to `main` it keeps one release PR open that bumps `Cargo.toml` and updates `CHANGELOG.md`. A maintainer merges that PR when ready; this tags `vX.Y.Z` and publishes the GitHub Release. Do not edit the version or `CHANGELOG.md` by hand.

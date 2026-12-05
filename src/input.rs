@@ -33,7 +33,7 @@ use std::{
 };
 
 use crate::{
-    element::{div, text, Element},
+    element::{Element, div, text},
     event::{Event, Ime, Key, Modifiers, NamedKey},
     scene::{Color, Rect},
     shaper::{Shaper, TextStyle},
@@ -130,12 +130,20 @@ impl TextInput {
 
     /// `s` as drawn: itself, or one bullet per character when masked.
     fn display(&self, s: &str) -> String {
-        if self.masked { MASK.to_string().repeat(s.chars().count()) } else { s.to_string() }
+        if self.masked {
+            MASK.to_string().repeat(s.chars().count())
+        } else {
+            s.to_string()
+        }
     }
 
     /// The byte offset in the drawn text of the plain-text byte offset `byte`.
     fn to_display(&self, byte: usize) -> usize {
-        if self.masked { self.text[..byte.min(self.text.len())].chars().count() * MASK.len_utf8() } else { byte }
+        if self.masked {
+            self.text[..byte.min(self.text.len())].chars().count() * MASK.len_utf8()
+        } else {
+            byte
+        }
     }
 
     /// The plain-text byte offset (on a char boundary) for a byte offset in the drawn text.
@@ -143,7 +151,10 @@ impl TextInput {
         if !self.masked {
             return shown;
         }
-        self.text.char_indices().nth(shown / MASK.len_utf8()).map_or(self.text.len(), |(i, _)| i)
+        self.text
+            .char_indices()
+            .nth(shown / MASK.len_utf8())
+            .map_or(self.text.len(), |(i, _)| i)
     }
 
     /// The drawn text without the composition, for mapping clicks.
@@ -265,7 +276,11 @@ impl TextInput {
         if self.delete_selection() || self.caret == 0 {
             return;
         }
-        let from = if word { self.word_start(self.caret) } else { self.prev(self.caret) };
+        let from = if word {
+            self.word_start(self.caret)
+        } else {
+            self.prev(self.caret)
+        };
         self.replace(from, self.caret, "");
     }
 
@@ -274,7 +289,11 @@ impl TextInput {
         if self.delete_selection() || self.caret >= self.text.len() {
             return;
         }
-        let to = if word { self.word_end(self.caret) } else { self.next(self.caret) };
+        let to = if word {
+            self.word_end(self.caret)
+        } else {
+            self.next(self.caret)
+        };
         self.replace(self.caret, to, "");
     }
 
@@ -347,7 +366,11 @@ impl TextInput {
     /// The word around `index`; just after a word still picks that word, in whitespace it is empty.
     pub fn word_at(&self, index: usize) -> (usize, usize) {
         let on_word = |i: usize| self.text[i..].chars().next().is_some_and(is_word);
-        let start = if index > 0 && !on_word(index) { self.prev(index) } else { index };
+        let start = if index > 0 && !on_word(index) {
+            self.prev(index)
+        } else {
+            index
+        };
         if !on_word(start) {
             return (index, index);
         }
@@ -366,7 +389,9 @@ impl TextInput {
     /// combining marks, or a decomposed Hangul syllable).
     fn prev(&self, from: usize) -> usize {
         let mut chars = self.text[..from].char_indices().rev();
-        let Some((mut i, _)) = chars.next() else { return 0 };
+        let Some((mut i, _)) = chars.next() else {
+            return 0;
+        };
         while self.text[i..].chars().next().is_some_and(extends) {
             match chars.next() {
                 Some((j, _)) => i = j,
@@ -464,7 +489,11 @@ impl TextInput {
             return InputChange::None;
         }
         let before = self.revision;
-        let word = if cfg!(target_os = "macos") { mods.alt } else { mods.ctrl };
+        let word = if cfg!(target_os = "macos") {
+            mods.alt
+        } else {
+            mods.ctrl
+        };
         let shift = mods.shift;
         match key {
             Key::Named(NamedKey::Enter) => return InputChange::Submitted,
@@ -493,7 +522,11 @@ impl TextInput {
                 }
             }
         }
-        if self.revision != before { InputChange::Edited } else { InputChange::None }
+        if self.revision != before {
+            InputChange::Edited
+        } else {
+            InputChange::None
+        }
     }
 
     /// Feeds one event to the field; call it from [`View::event`](crate::View::event) for every field.
@@ -514,7 +547,11 @@ impl TextInput {
             Event::KeyDown { key, text, .. } => self.key(key, text.as_deref(), cx.modifiers, cx),
             Event::Ime(ime) => {
                 self.ime(ime.clone());
-                if self.revision != before { InputChange::Edited } else { InputChange::None }
+                if self.revision != before {
+                    InputChange::Edited
+                } else {
+                    InputChange::None
+                }
             }
             _ => return InputChange::None,
         };
@@ -537,7 +574,11 @@ impl TextInput {
     }
 
     fn caret_x(&self, shaper: &mut Shaper) -> f32 {
-        shaper.caret_x(&self.shown(), self.style.get(), self.to_display(self.caret) + self.display(&self.preedit).len())
+        shaper.caret_x(
+            &self.shown(),
+            self.style.get(),
+            self.to_display(self.caret) + self.display(&self.preedit).len(),
+        )
     }
 
     /// Scrolls the field horizontally so the caret is visible once the next frame is laid out.
@@ -548,7 +589,9 @@ impl TextInput {
     }
 
     fn caret_on(&self, blink: bool) -> bool {
-        self.focused && self.window_active && (!blink || (self.epoch.elapsed().as_millis() / BLINK.as_millis()) % 2 == 0)
+        self.focused
+            && self.window_active
+            && (!blink || (self.epoch.elapsed().as_millis() / BLINK.as_millis()) % 2 == 0)
     }
 }
 
@@ -661,7 +704,12 @@ impl InputStyle {
 /// `field` finds this input inside the app state, for the mouse handlers: pressing focuses the field
 /// and puts the caret there (shift extends, double click selects a word, triple click everything),
 /// dragging selects, and pressing elsewhere blurs it.
-pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx, field: impl Fn(&mut S) -> &mut TextInput + 'static) -> Element<S> {
+pub fn text_input<S: 'static>(
+    input: &TextInput,
+    style: &InputStyle,
+    cx: &mut Cx,
+    field: impl Fn(&mut S) -> &mut TextInput + 'static,
+) -> Element<S> {
     input.style.set(style.font);
     let font = style.font;
     let line_h = Shaper::line_height(font.size);
@@ -673,22 +721,58 @@ pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx
     let mut content = div().w(text_w + CARET_ROOM).h(line_h);
     if input.is_composing() {
         // The composition is underlined; nothing else is selected while it runs.
-        let x0 = cx.shaper.caret_x(&shown, font, input.to_display(input.caret));
-        content = content.child(div().absolute().left(x0).top(line_h - 3.).w((caret_x - x0).max(0.)).h(1.5).bg(style.color));
+        let x0 = cx
+            .shaper
+            .caret_x(&shown, font, input.to_display(input.caret));
+        content = content.child(
+            div()
+                .absolute()
+                .left(x0)
+                .top(line_h - 3.)
+                .w((caret_x - x0).max(0.))
+                .h(1.5)
+                .bg(style.color),
+        );
     } else if input.focused && input.has_selection() {
         let (a, b) = input.selection();
-        let (x0, x1) = (cx.shaper.caret_x(&shown, font, input.to_display(a)), cx.shaper.caret_x(&shown, font, input.to_display(b)));
-        content = content.child(div().absolute().left(x0).top(0.).w(x1 - x0).h(line_h).bg(style.selection).rounded(2.));
+        let (x0, x1) = (
+            cx.shaper.caret_x(&shown, font, input.to_display(a)),
+            cx.shaper.caret_x(&shown, font, input.to_display(b)),
+        );
+        content = content.child(
+            div()
+                .absolute()
+                .left(x0)
+                .top(0.)
+                .w(x1 - x0)
+                .h(line_h)
+                .bg(style.selection)
+                .rounded(2.),
+        );
     }
     if shown.is_empty() {
         if !style.placeholder.is_empty() {
-            content = content.child(text(style.placeholder.clone()).text_color(style.placeholder_color).absolute().left(0.).top(0.));
+            content = content.child(
+                text(style.placeholder.clone())
+                    .text_color(style.placeholder_color)
+                    .absolute()
+                    .left(0.)
+                    .top(0.),
+            );
         }
     } else {
         content = content.child(text(shown));
     }
     if input.caret_on(style.blink) && (input.is_composing() || !input.has_selection()) {
-        content = content.child(div().absolute().left(caret_x).top(2.).w(1.5).h(line_h - 4.).bg(style.caret));
+        content = content.child(
+            div()
+                .absolute()
+                .left(caret_x)
+                .top(2.)
+                .w(1.5)
+                .h(line_h - 4.)
+                .bg(style.caret),
+        );
     }
 
     if input.focused {
@@ -701,7 +785,9 @@ pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx
         }
         if style.blink && input.window_active {
             let period = BLINK.as_millis();
-            cx.request_redraw_after(Duration::from_millis((period - input.epoch.elapsed().as_millis() % period) as u64));
+            cx.request_redraw_after(Duration::from_millis(
+                (period - input.epoch.elapsed().as_millis() % period) as u64,
+            ));
         }
     }
 
@@ -719,7 +805,8 @@ pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx
             input.focus();
             input.preedit.clear();
             let x = e.local.0 + cx.scroll_offset(input.scroll_id()).0;
-            let index = input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
+            let index =
+                input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
             match e.click_count {
                 1 => input.move_to(index, e.modifiers.shift),
                 2 => input.select_word_at(index),
@@ -733,7 +820,8 @@ pub fn text_input<S: 'static>(input: &TextInput, style: &InputStyle, cx: &mut Cx
                 return;
             }
             let x = e.local.0 + cx.scroll_offset(input.scroll_id()).0;
-            let index = input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
+            let index =
+                input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
             input.move_to(index, true);
             input.restart_blink();
             input.reveal_caret(cx);
@@ -770,7 +858,11 @@ mod tests {
 
     impl Form {
         fn new() -> Form {
-            Form { name: TextInput::new(), note: TextInput::new(), submitted: 0 }
+            Form {
+                name: TextInput::new(),
+                note: TextInput::new(),
+                submitted: 0,
+            }
         }
     }
 
@@ -783,8 +875,20 @@ mod tests {
             div()
                 .p(20.)
                 .gap(20.)
-                .child(div().w(200.).child(text_input(&self.name, &style(), cx, |s: &mut Form| &mut s.name)))
-                .child(div().w(200.).child(text_input(&self.note, &style(), cx, |s: &mut Form| &mut s.note)))
+                .child(
+                    div()
+                        .w(200.)
+                        .child(text_input(&self.name, &style(), cx, |s: &mut Form| {
+                            &mut s.name
+                        })),
+                )
+                .child(
+                    div()
+                        .w(200.)
+                        .child(text_input(&self.note, &style(), cx, |s: &mut Form| {
+                            &mut s.note
+                        })),
+                )
         }
 
         fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -812,11 +916,31 @@ mod tests {
     }
 
     fn cmd() -> Modifiers {
-        if cfg!(target_os = "macos") { Modifiers { logo: true, ..Default::default() } } else { Modifiers { ctrl: true, ..Default::default() } }
+        if cfg!(target_os = "macos") {
+            Modifiers {
+                logo: true,
+                ..Default::default()
+            }
+        } else {
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            }
+        }
     }
 
     fn word() -> Modifiers {
-        if cfg!(target_os = "macos") { Modifiers { alt: true, ..Default::default() } } else { Modifiers { ctrl: true, ..Default::default() } }
+        if cfg!(target_os = "macos") {
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            }
+        } else {
+            Modifiers {
+                ctrl: true,
+                ..Default::default()
+            }
+        }
     }
 
     #[test]
@@ -836,7 +960,11 @@ mod tests {
         t.backspace(false); // nothing left: no panic
         t.delete(false);
         t.insert("a\nb\tc");
-        assert_eq!(t.text(), "abc", "single line: control characters are dropped");
+        assert_eq!(
+            t.text(),
+            "abc",
+            "single line: control characters are dropped"
+        );
     }
 
     #[test]
@@ -851,13 +979,21 @@ mod tests {
         t.move_home(true);
         assert_eq!(t.selection(), (0, "foo bar".len()));
         t.move_right(false, false);
-        assert_eq!(t.caret(), "foo bar".len(), "a plain arrow collapses the selection to its end");
+        assert_eq!(
+            t.caret(),
+            "foo bar".len(),
+            "a plain arrow collapses the selection to its end"
+        );
         t.move_end(false);
         t.backspace(true);
         assert_eq!(t.text(), "foo bar  ");
         t.move_home(false);
         t.delete(true);
-        assert_eq!(t.text(), " bar  ", "delete-word removes the word, not the spaces after it");
+        assert_eq!(
+            t.text(),
+            " bar  ",
+            "delete-word removes the word, not the spaces after it"
+        );
     }
 
     #[test]
@@ -865,22 +1001,42 @@ mod tests {
         let mut t = TextInput::with_text("hello 한글 world");
         t.select_word_at("hello 한".len());
         assert_eq!(t.selected_text(), "한글");
-        assert_eq!(t.word_at("hello".len()), (0, 5), "just after a word still picks that word");
+        assert_eq!(
+            t.word_at("hello".len()),
+            (0, 5),
+            "just after a word still picks that word"
+        );
     }
 
     #[test]
     fn korean_composition_becomes_text_only_on_commit() {
         let mut t = TextInput::new();
         for step in ["ㅎ", "하", "한"] {
-            t.ime(Ime::Preedit { text: step.into(), cursor: None });
-            assert_eq!((t.text(), t.preedit()), ("", step), "composing must not change the committed text");
+            t.ime(Ime::Preedit {
+                text: step.into(),
+                cursor: None,
+            });
+            assert_eq!(
+                (t.text(), t.preedit()),
+                ("", step),
+                "composing must not change the committed text"
+            );
         }
         t.ime(Ime::Commit("한".into()));
-        t.ime(Ime::Preedit { text: "ㄱ".into(), cursor: None });
-        t.ime(Ime::Preedit { text: "글".into(), cursor: None });
+        t.ime(Ime::Preedit {
+            text: "ㄱ".into(),
+            cursor: None,
+        });
+        t.ime(Ime::Preedit {
+            text: "글".into(),
+            cursor: None,
+        });
         assert_eq!((t.text(), t.preedit()), ("한", "글"));
         t.ime(Ime::Commit("글".into()));
-        assert_eq!((t.text(), t.preedit(), t.caret()), ("한글", "", "한글".len()));
+        assert_eq!(
+            (t.text(), t.preedit(), t.caret()),
+            ("한글", "", "한글".len())
+        );
     }
 
     #[test]
@@ -888,9 +1044,19 @@ mod tests {
         let mut t = TextInput::with_text("hello world");
         t.move_to(0, false);
         t.move_to(5, true);
-        t.ime(Ime::Preedit { text: "ㅇ".into(), cursor: None });
-        assert_eq!(t.text(), " world", "starting to compose replaces the selection");
-        t.ime(Ime::Preedit { text: String::new(), cursor: None });
+        t.ime(Ime::Preedit {
+            text: "ㅇ".into(),
+            cursor: None,
+        });
+        assert_eq!(
+            t.text(),
+            " world",
+            "starting to compose replaces the selection"
+        );
+        t.ime(Ime::Preedit {
+            text: String::new(),
+            cursor: None,
+        });
         assert!(!t.is_composing());
         assert_eq!(t.text(), " world", "cancelling leaves the text as it was");
         t.ime(Ime::Commit("안녕".into()));
@@ -918,7 +1084,10 @@ mod tests {
     #[test]
     fn typing_focus_and_enter_through_the_app() {
         let mut h = host();
-        assert!(h.scene().texts().any(|t| t.content == "Type here"), "an empty field shows its placeholder");
+        assert!(
+            h.scene().texts().any(|t| t.content == "Type here"),
+            "an empty field shows its placeholder"
+        );
         h.click(NAME_AT);
         assert!(h.state().name.is_focused() && !h.state().note.is_focused());
         assert!(h.ime_allowed());
@@ -927,18 +1096,32 @@ mod tests {
         assert!(h.scene().texts().any(|t| t.content == "kim"));
         // Typing goes to the focused field only.
         h.click(NOTE_AT);
-        assert!(h.state().note.is_focused() && !h.state().name.is_focused(), "pressing another field moves focus");
+        assert!(
+            h.state().note.is_focused() && !h.state().name.is_focused(),
+            "pressing another field moves focus"
+        );
         type_str(&mut h, "x");
         assert_eq!((h.state().name.text(), h.state().note.text()), ("kim", "x"));
         h.key(Key::Named(NamedKey::Enter), None);
-        assert_eq!(h.state().submitted, 0, "Enter in the note does not submit the name");
+        assert_eq!(
+            h.state().submitted,
+            0,
+            "Enter in the note does not submit the name"
+        );
         h.click(NAME_AT);
         h.key(Key::Named(NamedKey::Enter), None);
         assert_eq!(h.state().submitted, 1);
         h.click((250., 190.));
-        assert!(!h.state().name.is_focused(), "pressing outside every field blurs it");
+        assert!(
+            !h.state().name.is_focused(),
+            "pressing outside every field blurs it"
+        );
         type_str(&mut h, "zzz");
-        assert_eq!(h.state().name.text(), "kim", "an unfocused field ignores keys");
+        assert_eq!(
+            h.state().name.text(),
+            "kim",
+            "an unfocused field ignores keys"
+        );
     }
 
     #[test]
@@ -948,18 +1131,33 @@ mod tests {
         h.frame();
         let wide = h.text_center("hello world");
         h.click((21., wide.1));
-        assert_eq!(h.state().name.caret(), 0, "a click at the left edge puts the caret first");
+        assert_eq!(
+            h.state().name.caret(),
+            0,
+            "a click at the left edge puts the caret first"
+        );
         h.click((190., wide.1));
         assert_eq!(h.state().name.caret(), "hello world".len());
         h.mouse_down((21., wide.1));
         h.mouse_move((wide.0, wide.1));
         h.mouse_up((wide.0, wide.1));
         let (a, b) = h.state().name.selection();
-        assert!(a == 0 && b > 0 && b < "hello world".len(), "dragging to the middle selects part: {a}..{b}");
+        assert!(
+            a == 0 && b > 0 && b < "hello world".len(),
+            "dragging to the middle selects part: {a}..{b}"
+        );
         h.mouse_down_n((21., wide.1), 2);
-        assert_eq!(h.state().name.selected_text(), "hello", "double click selects a word");
+        assert_eq!(
+            h.state().name.selected_text(),
+            "hello",
+            "double click selects a word"
+        );
         h.mouse_down_n((21., wide.1), 3);
-        assert_eq!(h.state().name.selected_text(), "hello world", "triple click selects all");
+        assert_eq!(
+            h.state().name.selected_text(),
+            "hello world",
+            "triple click selects all"
+        );
     }
 
     #[test]
@@ -985,13 +1183,23 @@ mod tests {
     fn ime_through_the_app_shows_the_composition_and_tells_the_ime_where_the_caret_is() {
         let mut h = host();
         h.click(NAME_AT);
-        h.ime(Ime::Preedit { text: "하".into(), cursor: None });
-        assert!(h.scene().texts().any(|t| t.content == "하"), "the composition is drawn");
+        h.ime(Ime::Preedit {
+            text: "하".into(),
+            cursor: None,
+        });
+        assert!(
+            h.scene().texts().any(|t| t.content == "하"),
+            "the composition is drawn"
+        );
         assert_eq!(h.state().name.text(), "");
         let area = h.ime_cursor_area().expect("the field reports its caret");
         assert!(area.x > 30. && area.y >= 20., "{area:?}");
         h.key(Key::Char("x".into()), Some("x"));
-        assert_eq!(h.state().name.text(), "", "keys belong to the input method while composing");
+        assert_eq!(
+            h.state().name.text(),
+            "",
+            "keys belong to the input method while composing"
+        );
         h.ime(Ime::Commit("하".into()));
         assert_eq!(h.state().name.text(), "하");
     }
@@ -1006,7 +1214,10 @@ mod tests {
         let offset = h.scroll_offset(id).0;
         assert!(offset > 0., "scrolled right to follow the caret");
         let at = h.state().name.caret_x(&mut Shaper::new());
-        assert!(at - offset <= 200. + 1., "the caret is inside the 200px field: {at} - {offset}");
+        assert!(
+            at - offset <= 200. + 1.,
+            "the caret is inside the 200px field: {at} - {offset}"
+        );
         h.key(Key::Named(NamedKey::Home), None);
         h.frame();
         assert_eq!(h.scroll_offset(id).0, 0., "Home scrolls back");
@@ -1015,7 +1226,10 @@ mod tests {
         h.frame();
         h.click((21., 30.));
         let caret = h.state().name.caret();
-        assert!(caret > 0, "the left edge of the scrolled field is not the start of the text (caret {caret})");
+        assert!(
+            caret > 0,
+            "the left edge of the scrolled field is not the start of the text (caret {caret})"
+        );
     }
 
     #[test]
@@ -1053,7 +1267,10 @@ mod tests {
             t.delete(false);
         }
         assert_eq!(masked.text(), plain.text());
-        assert_eq!((masked.caret(), masked.selection()), (plain.caret(), plain.selection()));
+        assert_eq!(
+            (masked.caret(), masked.selection()),
+            (plain.caret(), plain.selection())
+        );
         assert_eq!(masked.selected_text(), plain.selected_text());
     }
 
@@ -1061,12 +1278,21 @@ mod tests {
     fn display_offsets_map_back_to_plain_byte_offsets() {
         let mut t = TextInput::with_text("a한😀é");
         t.set_masked(true);
-        let ends: Vec<usize> = t.text().char_indices().map(|(i, _)| i).chain([t.text().len()]).collect();
+        let ends: Vec<usize> = t
+            .text()
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([t.text().len()])
+            .collect();
         for (n, &byte) in ends.iter().enumerate() {
             assert_eq!(t.to_display(byte), n * 3);
             assert_eq!(t.from_display(n * 3), byte);
         }
-        assert_eq!(t.from_display(10_000), t.text().len(), "past the end clamps");
+        assert_eq!(
+            t.from_display(10_000),
+            t.text().len(),
+            "past the end clamps"
+        );
         assert_eq!(t.shown(), "••••");
         assert_eq!(t.text(), "a한😀é", "the plain text is untouched");
     }
@@ -1078,8 +1304,16 @@ mod tests {
         h.click(NAME_AT);
         type_str(&mut h, "s3한글");
         assert_eq!(h.state().name.text(), "s3한글");
-        assert!(h.scene().texts().any(|t| t.content == "••••"), "four bullets");
-        assert!(h.scene().texts().all(|t| !t.content.contains("s3") && !t.content.contains('한')), "no plain text drawn");
+        assert!(
+            h.scene().texts().any(|t| t.content == "••••"),
+            "four bullets"
+        );
+        assert!(
+            h.scene()
+                .texts()
+                .all(|t| !t.content.contains("s3") && !t.content.contains('한')),
+            "no plain text drawn"
+        );
     }
 
     #[test]
@@ -1095,14 +1329,26 @@ mod tests {
         assert_eq!(h.clipboard().as_deref(), Some("untouched"));
         h.key(Key::Char("x".into()), Some("x"));
         assert_eq!(h.clipboard().as_deref(), Some("untouched"));
-        assert_eq!(h.state().name.text(), "secret", "cut neither copies nor deletes");
+        assert_eq!(
+            h.state().name.text(),
+            "secret",
+            "cut neither copies nor deletes"
+        );
         h.set_clipboard("hunter2");
         h.key(Key::Char("v".into()), Some("v"));
-        assert_eq!(h.state().name.text(), "hunter2", "paste replaces the selection");
+        assert_eq!(
+            h.state().name.text(),
+            "hunter2",
+            "paste replaces the selection"
+        );
         h.state_mut().name.set_masked(false);
         h.key(Key::Char("a".into()), Some("a"));
         h.key(Key::Char("c".into()), Some("c"));
-        assert_eq!(h.clipboard().as_deref(), Some("hunter2"), "unmasked copies again");
+        assert_eq!(
+            h.clipboard().as_deref(),
+            Some("hunter2"),
+            "unmasked copies again"
+        );
     }
 
     #[test]
@@ -1120,11 +1366,20 @@ mod tests {
         h.mouse_move((bullets.0, bullets.1));
         h.mouse_up((bullets.0, bullets.1));
         let (a, b) = h.state().name.selection();
-        assert!("한글abc".is_char_boundary(a) && "한글abc".is_char_boundary(b) && a < b, "{a}..{b}");
+        assert!(
+            "한글abc".is_char_boundary(a) && "한글abc".is_char_boundary(b) && a < b,
+            "{a}..{b}"
+        );
         h.click((21., bullets.1));
-        h.ime(Ime::Preedit { text: "하".into(), cursor: None });
+        h.ime(Ime::Preedit {
+            text: "하".into(),
+            cursor: None,
+        });
         assert!(h.state().name.is_composing());
-        assert!(h.scene().texts().any(|t| t.content == "••••••"), "the composition is masked too");
+        assert!(
+            h.scene().texts().any(|t| t.content == "••••••"),
+            "the composition is masked too"
+        );
         h.ime(Ime::Commit("하".into()));
         assert_eq!(h.state().name.text(), "하한글abc");
     }

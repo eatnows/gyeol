@@ -2,7 +2,7 @@
 //! and Cmd+Q are refused and a confirmation appears; its button closes for real.
 //!
 //!     cargo run --example close_guard
-use gyeol::{div, run_view_with, text, Color, Cx, Element, View, WindowOptions};
+use gyeol::{Color, Cx, Element, View, WindowOptions, div, run_view_with, text};
 
 const INK: Color = Color::hex(0x14202b);
 const PAPER: Color = Color::hex(0xfbfaf7);
@@ -15,21 +15,46 @@ struct Guard {
 }
 
 fn button(label: &str, fill: Color) -> Element<Guard> {
-    div().id(label.to_string()).px(14.).py(8.).rounded(8.).bg(fill).child(text(label.to_string()).text_size(14.).text_color(PAPER))
+    div()
+        .id(label.to_string())
+        .px(14.)
+        .py(8.)
+        .rounded(8.)
+        .bg(fill)
+        .child(text(label.to_string()).text_size(14.).text_color(PAPER))
 }
 
 impl View for Guard {
     fn view(&self, _cx: &mut Cx) -> Element<Guard> {
-        let mark = if self.unsaved { "[x] Unsaved changes" } else { "[ ] Unsaved changes" };
-        let mut root = div().p(24.).gap(14.).child(div().id("unsaved").on_click(|s: &mut Guard, _| s.unsaved = !s.unsaved).child(text(mark).text_size(18.).text_color(INK)));
+        let mark = if self.unsaved {
+            "[x] Unsaved changes"
+        } else {
+            "[ ] Unsaved changes"
+        };
+        let mut root = div().p(24.).gap(14.).child(
+            div()
+                .id("unsaved")
+                .on_click(|s: &mut Guard, _| s.unsaved = !s.unsaved)
+                .child(text(mark).text_size(18.).text_color(INK)),
+        );
         if self.confirming {
             root = root
-                .child(text("Close without saving?").text_size(18.).text_color(WARN))
+                .child(
+                    text("Close without saving?")
+                        .text_size(18.)
+                        .text_color(WARN),
+                )
                 .child(
                     div()
                         .gap(10.)
-                        .child(button("Close anyway", WARN).on_click(|_: &mut Guard, cx| cx.request_close()))
-                        .child(button("Keep editing", INK).on_click(|s: &mut Guard, _| s.confirming = false)),
+                        .child(
+                            button("Close anyway", WARN)
+                                .on_click(|_: &mut Guard, cx| cx.request_close()),
+                        )
+                        .child(
+                            button("Keep editing", INK)
+                                .on_click(|s: &mut Guard, _| s.confirming = false),
+                        ),
                 );
         }
         root
@@ -46,7 +71,10 @@ impl View for Guard {
 }
 
 fn main() {
-    if let Err(e) = run_view_with(WindowOptions::new("gyeol close guard").size(420., 220.), Guard::default()) {
+    if let Err(e) = run_view_with(
+        WindowOptions::new("gyeol close guard").size(420., 220.),
+        Guard::default(),
+    ) {
         eprintln!("error: {e}");
         std::process::exit(1);
     }

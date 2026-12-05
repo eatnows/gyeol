@@ -14,7 +14,7 @@ use winit::{
 };
 
 use crate::{
-    error::{err, Result},
+    error::{Result, err},
     event::{Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme},
     renderer::{Acquired, Renderer},
     scene::{Rect, Scene},
@@ -53,7 +53,11 @@ pub trait Platform {
         None
     }
     /// Shows a modal "save" dialog; `None` when cancelled or not implemented on this platform.
-    fn pick_save_path(&self, _default_name: &str, _filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
+    fn pick_save_path(
+        &self,
+        _default_name: &str,
+        _filters: &[(&str, &[&str])],
+    ) -> Option<std::path::PathBuf> {
         None
     }
 }
@@ -66,7 +70,10 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn set_ime_cursor_area(&self, area: Rect) {
-        self.0.set_ime_cursor_area(LogicalPosition::new(area.x, area.y), LogicalSize::new(area.w, area.h));
+        self.0.set_ime_cursor_area(
+            LogicalPosition::new(area.x, area.y),
+            LogicalSize::new(area.w, area.h),
+        );
     }
 
     fn set_cursor(&self, cursor: crate::element::Cursor) {
@@ -132,7 +139,11 @@ impl Platform for WindowPlatform<'_> {
         None
     }
 
-    fn pick_save_path(&self, default_name: &str, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
+    fn pick_save_path(
+        &self,
+        default_name: &str,
+        filters: &[(&str, &[&str])],
+    ) -> Option<std::path::PathBuf> {
         #[cfg(target_os = "macos")]
         return crate::macos::dialog::pick_save_path(default_name, filters);
         #[cfg(not(target_os = "macos"))]
@@ -163,7 +174,8 @@ pub struct Cx<'a> {
     /// The time of this frame or event; [`Cx::request_redraw_after`] counts from it.
     now: Instant,
     /// Scroll positions and viewport sizes of the previous frame, for building only visible rows.
-    pub(crate) scroll_info: std::collections::HashMap<crate::element::ElementId, crate::list::ScrollInfo>,
+    pub(crate) scroll_info:
+        std::collections::HashMap<crate::element::ElementId, crate::list::ScrollInfo>,
     /// Regions asked to be scrolled into view; applied once the event has been handled.
     pub(crate) reveals: Vec<(crate::element::ElementId, Rect)>,
     /// Pointer readings since the previous pointer event, oldest first.
@@ -183,7 +195,20 @@ impl<'a> Cx<'a> {
         platform: &'a dyn Platform,
         wake_at: &'a mut Option<Instant>,
     ) -> Self {
-        Cx { shaper, modifiers, size, scale_factor, platform, wake_at, now: Instant::now(), scroll_info: Default::default(), reveals: Vec::new(), pointer_samples: Vec::new(), pointer: None, close: false }
+        Cx {
+            shaper,
+            modifiers,
+            size,
+            scale_factor,
+            platform,
+            wake_at,
+            now: Instant::now(),
+            scroll_info: Default::default(),
+            reveals: Vec::new(),
+            pointer_samples: Vec::new(),
+            pointer: None,
+            close: false,
+        }
     }
 
     /// Closes the window and ends the app once the current event is handled, without asking
@@ -237,23 +262,30 @@ impl<'a> Cx<'a> {
 
     /// How far the scroll container `id` was scrolled in the latest frame.
     pub fn scroll_offset(&self, id: impl std::hash::Hash) -> (f32, f32) {
-        self.scroll_info.get(&crate::element::ElementId::new(id)).map_or((0., 0.), |i| i.offset)
+        self.scroll_info
+            .get(&crate::element::ElementId::new(id))
+            .map_or((0., 0.), |i| i.offset)
     }
 
     /// The visible size of the scroll container `id` in the latest frame.
     pub fn viewport(&self, id: impl std::hash::Hash) -> Option<(f32, f32)> {
-        self.scroll_info.get(&crate::element::ElementId::new(id)).map(|i| i.viewport)
+        self.scroll_info
+            .get(&crate::element::ElementId::new(id))
+            .map(|i| i.viewport)
     }
 
     /// Where the scroll container `id` was in the window in the latest frame (position and size).
     pub fn bounds(&self, id: impl std::hash::Hash) -> Option<Rect> {
-        self.scroll_info.get(&crate::element::ElementId::new(id)).map(|i| Rect::new(i.origin.0, i.origin.1, i.viewport.0, i.viewport.1))
+        self.scroll_info
+            .get(&crate::element::ElementId::new(id))
+            .map(|i| Rect::new(i.origin.0, i.origin.1, i.viewport.0, i.viewport.1))
     }
 
     /// Scrolls the container `id` just enough that `region` (in the container's unscrolled content
     /// coordinates) is visible. Takes effect for the next frame.
     pub fn scroll_to_reveal(&mut self, id: impl std::hash::Hash, region: Rect) {
-        self.reveals.push((crate::element::ElementId::new(id), region));
+        self.reveals
+            .push((crate::element::ElementId::new(id), region));
     }
 
     /// Every pointer reading since the previous pointer event, oldest first; the last one is where
@@ -264,7 +296,11 @@ impl<'a> Cx<'a> {
         &self.pointer_samples
     }
 
-    pub(crate) fn with_pointer(mut self, samples: Vec<crate::pointer::PointerSample>, current: Option<crate::pointer::PointerSample>) -> Self {
+    pub(crate) fn with_pointer(
+        mut self,
+        samples: Vec<crate::pointer::PointerSample>,
+        current: Option<crate::pointer::PointerSample>,
+    ) -> Self {
         self.pointer_samples = samples;
         self.pointer = current;
         self
@@ -272,10 +308,17 @@ impl<'a> Cx<'a> {
 
     /// Kind, pressure and tilt for a mouse event; `pressed` is whether a button is down, for a pointer
     /// the platform said nothing about.
-    pub(crate) fn pointer_state(&self, pressed: bool) -> (crate::pointer::PointerKind, f32, Option<(f32, f32)>) {
+    pub(crate) fn pointer_state(
+        &self,
+        pressed: bool,
+    ) -> (crate::pointer::PointerKind, f32, Option<(f32, f32)>) {
         match self.pointer {
             Some(s) => (s.kind, s.pressure, s.tilt),
-            None => (crate::pointer::PointerKind::Mouse, if pressed { 1. } else { 0. }, None),
+            None => (
+                crate::pointer::PointerKind::Mouse,
+                if pressed { 1. } else { 0. },
+                None,
+            ),
         }
     }
 
@@ -314,7 +357,11 @@ impl<'a> Cx<'a> {
     /// Shows the system's modal "save" dialog pre-filled with `default_name` and returns the chosen
     /// path (the file is not created), or `None` if cancelled. `filters` as for [`Cx::pick_file`].
     /// macOS only (NSSavePanel); **not implemented** elsewhere, where it returns `None`.
-    pub fn pick_save_path(&self, default_name: &str, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
+    pub fn pick_save_path(
+        &self,
+        default_name: &str,
+        filters: &[(&str, &[&str])],
+    ) -> Option<std::path::PathBuf> {
         self.platform.pick_save_path(default_name, filters)
     }
 
@@ -440,7 +487,18 @@ pub struct WindowOptions {
 
 impl WindowOptions {
     pub fn new(title: impl Into<String>) -> Self {
-        WindowOptions { title: title.into(), size: (900., 600.), min_size: None, transparent: false, transparent_titlebar: false, traffic_lights: None, vibrancy: false, vibrancy_material: Material::UnderWindowBackground, appearance: Appearance::System, raw_pointer_samples: false }
+        WindowOptions {
+            title: title.into(),
+            size: (900., 600.),
+            min_size: None,
+            transparent: false,
+            transparent_titlebar: false,
+            traffic_lights: None,
+            vibrancy: false,
+            vibrancy_material: Material::UnderWindowBackground,
+            appearance: Appearance::System,
+            raw_pointer_samples: false,
+        }
     }
 
     pub fn size(mut self, width: f32, height: f32) -> Self {
@@ -496,7 +554,9 @@ pub fn run(title: &str, app: impl App) -> Result<()> {
 
 /// Opens a window as described by `options` and runs `app` until the window is closed.
 pub fn run_with(options: WindowOptions, app: impl App) -> Result<()> {
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().map_err(err("create event loop"))?;
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .map_err(err("create event loop"))?;
     let proxy = event_loop.create_proxy();
     let mut shell = Shell {
         options,
@@ -515,12 +575,19 @@ pub fn run_with(options: WindowOptions, app: impl App) -> Result<()> {
         quit_hooked: false,
         #[cfg(target_os = "macos")]
         display_observer: None,
-        trace: std::env::var_os("GYEOL_TRACE_REDRAW").map(|_| RedrawTrace { since: Instant::now(), asked: [0; 5], drawn: 0, skipped: 0 }),
+        trace: std::env::var_os("GYEOL_TRACE_REDRAW").map(|_| RedrawTrace {
+            since: Instant::now(),
+            asked: [0; 5],
+            drawn: 0,
+            skipped: 0,
+        }),
         pen: None,
         dropped: Vec::new(),
         files_hovered: false,
     };
-    event_loop.run_app(&mut shell).map_err(err("run event loop"))?;
+    event_loop
+        .run_app(&mut shell)
+        .map_err(err("run event loop"))?;
     match shell.failure {
         Some(e) => Err(e),
         None => Ok(()),
@@ -563,10 +630,19 @@ impl RedrawTrace {
             "[gyeol] frames/s: drawn {} skipped {} | asked: event {} resize {} timer {} retry {} start {} | unasked {}",
             self.drawn,
             self.skipped,
-            a[0], a[1], a[2], a[3], a[4],
+            a[0],
+            a[1],
+            a[2],
+            a[3],
+            a[4],
             (self.drawn + self.skipped).saturating_sub(asked)
         );
-        *self = RedrawTrace { since: Instant::now(), asked: [0; 5], drawn: 0, skipped: 0 };
+        *self = RedrawTrace {
+            since: Instant::now(),
+            asked: [0; 5],
+            drawn: 0,
+            skipped: 0,
+        };
     }
 }
 
@@ -608,14 +684,29 @@ struct Shell<A: App> {
 impl<A: App> Shell<A> {
     /// Hands `event` to the app, then draws a new frame.
     fn dispatch(&mut self, event: Event) {
-        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else { return };
+        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
         let platform = WindowPlatform(window);
         // Pen data the platform saw for this pointer event.
         let (samples, current) = match (&event, self.pen.as_mut()) {
-            (Event::MouseMoved { pos } | Event::MousePressed { pos, .. } | Event::MouseReleased { pos, .. }, Some(pen)) => pen.take(*pos),
+            (
+                Event::MouseMoved { pos }
+                | Event::MousePressed { pos, .. }
+                | Event::MouseReleased { pos, .. },
+                Some(pen),
+            ) => pen.take(*pos),
             _ => (Vec::new(), None),
         };
-        let mut cx = Cx::new(&mut self.shaper, self.modifiers, renderer.logical_size(), window.scale_factor() as f32, &platform, &mut self.wake_at).with_pointer(samples, current);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            renderer.logical_size(),
+            window.scale_factor() as f32,
+            &platform,
+            &mut self.wake_at,
+        )
+        .with_pointer(samples, current);
         self.app.event(event, &mut cx);
         self.exit_requested |= cx.close;
         ask(&mut self.trace, window, Why::Event);
@@ -623,9 +714,18 @@ impl<A: App> Shell<A> {
 
     /// The window's close button or a quit command: exit unless the app says no.
     fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else { return event_loop.exit() };
+        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
+            return event_loop.exit();
+        };
         let platform = WindowPlatform(window);
-        let mut cx = Cx::new(&mut self.shaper, self.modifiers, renderer.logical_size(), window.scale_factor() as f32, &platform, &mut self.wake_at);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            renderer.logical_size(),
+            window.scale_factor() as f32,
+            &platform,
+            &mut self.wake_at,
+        );
         let allowed = self.app.close_requested(&mut cx);
         if allowed || cx.close {
             event_loop.exit();
@@ -668,7 +768,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
         #[cfg(target_os = "macos")]
         if self.options.transparent_titlebar {
             use winit::platform::macos::WindowAttributesExtMacOS;
-            attributes = attributes.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true);
+            attributes = attributes
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true);
         }
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
@@ -697,13 +800,18 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 crate::macos::place_traffic_lights(&window, at);
             }
         }
-        self.pen = Some(crate::pointer::PenInput::install(&window, self.options.raw_pointer_samples));
+        self.pen = Some(crate::pointer::PenInput::install(
+            &window,
+            self.options.raw_pointer_samples,
+        ));
         #[cfg(target_os = "macos")]
         {
             let proxy = self.proxy.clone();
-            self.display_observer = Some(crate::macos::display::DisplayOptionsObserver::new(move || {
-                let _ = proxy.send_event(UserEvent::DisplayOptionsChanged);
-            }));
+            self.display_observer = Some(crate::macos::display::DisplayOptionsObserver::new(
+                move || {
+                    let _ = proxy.send_event(UserEvent::DisplayOptionsChanged);
+                },
+            ));
             if !self.quit_hooked {
                 let proxy = self.proxy.clone();
                 self.quit_hooked = crate::macos::quit::install(move || {
@@ -723,7 +831,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let (Some(window), Some(renderer)) = (self.window.clone(), self.renderer.as_mut()) else { return };
+        let (Some(window), Some(renderer)) = (self.window.clone(), self.renderer.as_mut()) else {
+            return;
+        };
         let scale = window.scale_factor() as f32;
         match event {
             WindowEvent::CloseRequested => self.close_requested(event_loop),
@@ -765,7 +875,14 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 };
                 self.shaper.begin_frame();
                 let platform = WindowPlatform(&window);
-                let mut cx = Cx::new(&mut self.shaper, self.modifiers, renderer.logical_size(), scale, &platform, &mut self.wake_at);
+                let mut cx = Cx::new(
+                    &mut self.shaper,
+                    self.modifiers,
+                    renderer.logical_size(),
+                    scale,
+                    &platform,
+                    &mut self.wake_at,
+                );
                 let scene = self.app.scene(&mut cx);
                 renderer.render_acquired(frame, &scene, &mut self.shaper);
                 self.shaper.end_frame();
@@ -793,7 +910,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 match state {
                     ElementState::Pressed => {
                         let click_count = self.click_count(button);
-                        self.dispatch(Event::MousePressed { button, pos, click_count });
+                        self.dispatch(Event::MousePressed {
+                            button,
+                            pos,
+                            click_count,
+                        });
                     }
                     ElementState::Released => self.dispatch(Event::MouseReleased { button, pos }),
                 }
@@ -801,7 +922,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines(x, y),
-                    MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels(p.x as f32 / scale, p.y as f32 / scale),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        ScrollDelta::Pixels(p.x as f32 / scale, p.y as f32 / scale)
+                    }
                 };
                 let pos = self.cursor;
                 self.dispatch(Event::Scroll { delta, pos });
@@ -810,14 +933,24 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 let key = key(&event.logical_key);
                 match event.state {
                     ElementState::Pressed => {
-                        let text = event.text.as_deref().filter(|t| !t.is_empty() && !t.chars().any(char::is_control)).map(str::to_string);
-                        self.dispatch(Event::KeyDown { key, text, repeat: event.repeat });
+                        let text = event
+                            .text
+                            .as_deref()
+                            .filter(|t| !t.is_empty() && !t.chars().any(char::is_control))
+                            .map(str::to_string);
+                        self.dispatch(Event::KeyDown {
+                            key,
+                            text,
+                            repeat: event.repeat,
+                        });
                     }
                     ElementState::Released => self.dispatch(Event::KeyUp { key }),
                 }
             }
             WindowEvent::Ime(ime) => match ime {
-                WinitIme::Preedit(text, cursor) => self.dispatch(Event::Ime(Ime::Preedit { text, cursor })),
+                WinitIme::Preedit(text, cursor) => {
+                    self.dispatch(Event::Ime(Ime::Preedit { text, cursor }))
+                }
                 WinitIme::Commit(text) => self.dispatch(Event::Ime(Ime::Commit(text))),
                 WinitIme::Enabled | WinitIme::Disabled => {}
             },
@@ -841,7 +974,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 self.dropped.push(path);
             }
             WindowEvent::Focused(focused) => self.dispatch(Event::FocusChanged(focused)),
-            WindowEvent::ThemeChanged(theme) => self.dispatch(Event::ThemeChanged(system_theme(theme))),
+            WindowEvent::ThemeChanged(theme) => {
+                self.dispatch(Event::ThemeChanged(system_theme(theme)))
+            }
             _ => {}
         }
     }

@@ -6,7 +6,11 @@ use objc2_foundation::{MainThreadMarker, NSArray, NSString, NSURL};
 
 /// The extensions of all `filters`, without dots; empty means "any file".
 fn extensions(filters: &[(&str, &[&str])]) -> Vec<String> {
-    filters.iter().flat_map(|(_, exts)| exts.iter()).map(|e| e.trim_start_matches('.').to_string()).collect()
+    filters
+        .iter()
+        .flat_map(|(_, exts)| exts.iter())
+        .map(|e| e.trim_start_matches('.').to_string())
+        .collect()
 }
 
 fn restrict(panel: &NSSavePanel, filters: &[(&str, &[&str])]) {

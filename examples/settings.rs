@@ -1,6 +1,6 @@
 //! Phase 2: the declarative API. A settings dialog like Madi's, built from `div()` / `text()` with
 //! flexbox layout, hover styles and click handlers that just change state.
-use gyeol::{div, run_view, text, Color, Cx, Element, View};
+use gyeol::{Color, Cx, Element, View, div, run_view, text};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -113,7 +113,13 @@ fn strip(p: Palette, cells: Vec<El>) -> El {
 }
 
 fn cell(label: String, color: Color) -> El {
-    div().min_w(28.).h(26.).px(12.).items_center().justify_center().child(text(label).text_size(12.).text_color(color))
+    div()
+        .min_w(28.)
+        .h(26.)
+        .px(12.)
+        .items_center()
+        .justify_center()
+        .child(text(label).text_size(12.).text_color(color))
 }
 
 impl Settings {
@@ -125,7 +131,15 @@ impl Settings {
                 .hover_bg(p.selected)
                 .on_click(move |s: &mut Settings, _| s.theme = theme)
         };
-        setting(p, "Theme", "Always use light or dark.", strip(p, vec![choice(Theme::Light, "Light"), choice(Theme::Dark, "Dark")]))
+        setting(
+            p,
+            "Theme",
+            "Always use light or dark.",
+            strip(
+                p,
+                vec![choice(Theme::Light, "Light"), choice(Theme::Dark, "Dark")],
+            ),
+        )
     }
 
     fn editor(&self, p: Palette) -> El {
@@ -133,14 +147,29 @@ impl Settings {
         let step = |label: &str, delta: i32, enabled: bool| {
             let cell = cell(label.to_string(), if enabled { p.strong } else { p.soft });
             if enabled {
-                cell.hover_bg(p.selected).on_click(move |s: &mut Settings, _| s.font_size = (s.font_size as i32 + delta).clamp(10, 24) as u32)
+                cell.hover_bg(p.selected)
+                    .on_click(move |s: &mut Settings, _| {
+                        s.font_size = (s.font_size as i32 + delta).clamp(10, 24) as u32
+                    })
             } else {
                 cell
             }
         };
-        let control = strip(p, vec![step("−", -1, size > 10), cell(size.to_string(), p.strong).w(44.), step("+", 1, size < 24)]);
+        let control = strip(
+            p,
+            vec![
+                step("−", -1, size > 10),
+                cell(size.to_string(), p.strong).w(44.),
+                step("+", 1, size < 24),
+            ],
+        );
         div()
-            .child(setting(p, "Font size", "Size of the editor's text, in pixels.", control))
+            .child(setting(
+                p,
+                "Font size",
+                "Size of the editor's text, in pixels.",
+                control,
+            ))
             .child(
                 div()
                     .mt(16.)
@@ -167,12 +196,24 @@ impl Settings {
             .bg(if on { p.selected } else { Color::TRANSPARENT })
             .hover_bg(p.selected)
             .on_click(move |s: &mut Settings, _| s.tab = tab)
-            .child(text(label).text_size(12.).text_color(if on { p.strong } else { p.dim }))
+            .child(
+                text(label)
+                    .text_size(12.)
+                    .text_color(if on { p.strong } else { p.dim }),
+            )
     }
 
     fn modal(&self, p: Palette) -> El {
-        let title = if self.tab == Tab::General { "General" } else { "Editor" };
-        let content = if self.tab == Tab::General { self.general(p) } else { self.editor(p) };
+        let title = if self.tab == Tab::General {
+            "General"
+        } else {
+            "Editor"
+        };
+        let content = if self.tab == Tab::General {
+            self.general(p)
+        } else {
+            self.editor(p)
+        };
         div()
             .w(760.)
             .h(460.)
@@ -217,7 +258,14 @@ impl Settings {
                             .child(self.nav_item(p, Tab::Editor, "Editor")),
                     )
                     .child(rule(p))
-                    .child(div().grow().px(24.).py(16.).child(text(title).text_size(15.).text_color(p.strong).mb(8.)).child(content)),
+                    .child(
+                        div()
+                            .grow()
+                            .px(24.)
+                            .py(16.)
+                            .child(text(title).text_size(15.).text_color(p.strong).mb(8.))
+                            .child(content),
+                    ),
             )
     }
 }
@@ -269,7 +317,15 @@ mod tests {
     use gyeol::testing::TestHost;
 
     fn app() -> TestHost<Settings> {
-        TestHost::new(Settings { open: true, tab: Tab::General, theme: Theme::Light, font_size: 15 }, (900., 600.))
+        TestHost::new(
+            Settings {
+                open: true,
+                tab: Tab::General,
+                theme: Theme::Light,
+                font_size: 15,
+            },
+            (900., 600.),
+        )
     }
 
     fn has_text(host: &TestHost<Settings>, content: &str) -> bool {
@@ -282,7 +338,11 @@ mod tests {
         let light = host.scene().background;
         host.click_text("Dark");
         assert!(host.state().theme == Theme::Dark);
-        assert_ne!(host.scene().background, light, "the whole window repaints in the new palette");
+        assert_ne!(
+            host.scene().background,
+            light,
+            "the whole window repaints in the new palette"
+        );
         host.click_text("Light");
         assert_eq!(host.scene().background, light);
     }

@@ -5,12 +5,12 @@ pub mod display;
 pub mod pen;
 pub mod quit;
 
-use objc2::rc::Retained;
 use crate::shell::{Appearance, Material};
+use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-    NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindow, NSWindowButton, NSWindowOrderingMode,
+    NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowOrderingMode,
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 use winit::{
@@ -19,7 +19,9 @@ use winit::{
 };
 
 fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
-    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
     // SAFETY: winit hands out the live NSView of this window; we only borrow it for the call.
     let view: Retained<NSView> = unsafe { Retained::retain(handle.ns_view.as_ptr().cast())? };
     view.window()
@@ -38,18 +40,26 @@ pub fn place_traffic_lights(window: &Window, (x, y): (f32, f32)) {
     ) else {
         return;
     };
-    let Some(titlebar) = (unsafe { close.superview() }) else { return };
+    let Some(titlebar) = (unsafe { close.superview() }) else {
+        return;
+    };
     let spacing = mini.frame().origin.x - close.frame().origin.x;
     let height = close.frame().size.height + 2. * y as f64;
     let window_h = ns.frame().size.height;
-    let bar = NSRect::new(NSPoint::new(0., window_h - height), NSSize::new(titlebar.frame().size.width, height));
+    let bar = NSRect::new(
+        NSPoint::new(0., window_h - height),
+        NSSize::new(titlebar.frame().size.width, height),
+    );
     // The titlebar view sits in a container that spans the same strip; resize both.
     if let Some(container) = unsafe { titlebar.superview() } {
         unsafe { container.setFrame(bar) };
     }
     unsafe { titlebar.setFrame(NSRect::new(NSPoint::new(0., 0.), bar.size)) };
     for (i, b) in [close, mini, zoom].into_iter().enumerate() {
-        let at = NSPoint::new(x as f64 + i as f64 * spacing, (height - b.frame().size.height) / 2.);
+        let at = NSPoint::new(
+            x as f64 + i as f64 * spacing,
+            (height - b.frame().size.height) / 2.,
+        );
         unsafe { b.setFrameOrigin(at) };
     }
 }
@@ -83,9 +93,15 @@ pub fn set_appearance(window: &Window, appearance: Appearance) {
 
 /// Puts a behind-window blur (an NSVisualEffectView) under the content view. Needs a transparent window.
 pub fn add_vibrancy(window: &Window, material: Material) {
-    let (Some(ns), Some(mtm)) = (ns_window(window), MainThreadMarker::new()) else { return };
-    let Some(content) = ns.contentView() else { return };
-    let Some(frame_view) = (unsafe { content.superview() }) else { return };
+    let (Some(ns), Some(mtm)) = (ns_window(window), MainThreadMarker::new()) else {
+        return;
+    };
+    let Some(content) = ns.contentView() else {
+        return;
+    };
+    let Some(frame_view) = (unsafe { content.superview() }) else {
+        return;
+    };
     // SAFETY: plain AppKit setters on a view we just created, on the main thread (checked via `mtm`).
     unsafe {
         let effect = NSVisualEffectView::new(mtm);
@@ -95,8 +111,15 @@ pub fn add_vibrancy(window: &Window, material: Material) {
         effect.setState(NSVisualEffectState::Active);
         effect.setEmphasized(false);
         effect.setFrame(content.frame());
-        effect.setAutoresizingMask(NSAutoresizingMaskOptions::NSViewWidthSizable | NSAutoresizingMaskOptions::NSViewHeightSizable);
-        frame_view.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::NSWindowBelow, Some(&content));
+        effect.setAutoresizingMask(
+            NSAutoresizingMaskOptions::NSViewWidthSizable
+                | NSAutoresizingMaskOptions::NSViewHeightSizable,
+        );
+        frame_view.addSubview_positioned_relativeTo(
+            &effect,
+            NSWindowOrderingMode::NSWindowBelow,
+            Some(&content),
+        );
     }
 }
 
@@ -107,10 +130,23 @@ mod tests {
     #[test]
     fn every_material_maps_to_its_own_appkit_material() {
         use Material::*;
-        let all = [UnderWindowBackground, HudWindow, Sidebar, Popover, Menu, FullScreenUI, UnderPageBackground, Titlebar];
+        let all = [
+            UnderWindowBackground,
+            HudWindow,
+            Sidebar,
+            Popover,
+            Menu,
+            FullScreenUI,
+            UnderPageBackground,
+            Titlebar,
+        ];
         let mapped: Vec<isize> = all.iter().map(|m| ns_material(*m).0).collect();
         assert_eq!(mapped, [21, 13, 7, 6, 5, 15, 22, 3], "AppKit's raw values");
-        assert_eq!(Material::default(), UnderWindowBackground, "the default keeps the old look");
+        assert_eq!(
+            Material::default(),
+            UnderWindowBackground,
+            "the default keeps the old look"
+        );
         assert_eq!(Appearance::default(), Appearance::System);
     }
 }

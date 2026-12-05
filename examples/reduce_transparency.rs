@@ -3,7 +3,7 @@
 //!
 //!     cargo run --example reduce_transparency
 //!     cargo run --example reduce_transparency --features snapshot -- --snapshot out.png [reduce]   # headless
-use gyeol::{div, run_view_with, text, Color, Cx, Element, Event, Material, View, WindowOptions};
+use gyeol::{Color, Cx, Element, Event, Material, View, WindowOptions, div, run_view_with, text};
 
 struct Demo;
 
@@ -12,19 +12,24 @@ impl View for Demo {
         let white = Color::hex(0xffffff);
         let reduced = cx.reduce_transparency();
         // Reduced: an opaque panel with solid text colors. Normal: see-through glass over the blur.
-        let (panel, note) = if reduced { (Color::hex(0x2b3036), "Reduce transparency is ON: solid panel") } else { (white.with_alpha(0.14), "Reduce transparency is off: glass") };
-        div()
-            .p(40.)
-            .child(
-                div()
-                    .p(24.)
-                    .gap(10.)
-                    .rounded(20.)
-                    .bg(panel)
-                    .border(1., white.with_alpha(if reduced { 0.12 } else { 0.3 }))
-                    .child(text("Display options").text_size(22.).text_color(white))
-                    .child(text(note).text_size(15.).text_color(white)),
+        let (panel, note) = if reduced {
+            (
+                Color::hex(0x2b3036),
+                "Reduce transparency is ON: solid panel",
             )
+        } else {
+            (white.with_alpha(0.14), "Reduce transparency is off: glass")
+        };
+        div().p(40.).child(
+            div()
+                .p(24.)
+                .gap(10.)
+                .rounded(20.)
+                .bg(panel)
+                .border(1., white.with_alpha(if reduced { 0.12 } else { 0.3 }))
+                .child(text("Display options").text_size(22.).text_color(white))
+                .child(text(note).text_size(15.).text_color(white)),
+        )
     }
 
     fn event(&mut self, event: &Event, _cx: &mut Cx) {
@@ -48,7 +53,8 @@ fn main() {
                 background: gyeol::snapshot::Background::Color(Color::hex(0x6b8fb8)),
                 ..Default::default()
             };
-            let image = gyeol::snapshot::view_with(Demo, (520., 220.), 2., &options).expect("render the snapshot");
+            let image = gyeol::snapshot::view_with(Demo, (520., 220.), 2., &options)
+                .expect("render the snapshot");
             image.save_png(path).expect("save the png");
             println!("wrote {path}");
             return;
@@ -76,7 +82,13 @@ mod tests {
     #[test]
     fn the_panel_turns_solid_when_the_option_turns_on() {
         let mut h = TestHost::new(Demo, (520., 220.));
-        let alpha = |h: &TestHost<Demo>| h.scene().quads().find(|q| q.border_width > 0.).map(|q| q.background.a).unwrap();
+        let alpha = |h: &TestHost<Demo>| {
+            h.scene()
+                .quads()
+                .find(|q| q.border_width > 0.)
+                .map(|q| q.background.a)
+                .unwrap()
+        };
         assert!(alpha(&h) < 0.5, "glass at first");
         h.set_reduce_transparency(true);
         assert_eq!(alpha(&h), 1., "solid once reduced");

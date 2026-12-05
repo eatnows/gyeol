@@ -1,0 +1,16 @@
+name: Release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      # Opens/updates a release PR (Cargo.toml + CHANGELOG.md); merging it tags vX.Y.Z and publishes the GitHub Release.
+      # ponytail: GITHUB_TOKEN-created PRs don't trigger CI, so merge the release PR with the admin bypass; use a PAT here if that gets annoying.
+      - uses: googleapis/release-please-action@v4

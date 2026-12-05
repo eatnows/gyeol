@@ -9,7 +9,10 @@ struct Blur {
 impl gyeol::App for Blur {
     fn scene(&mut self, cx: &mut Cx) -> Scene {
         let (w, h) = cx.size();
-        let mut scene = Scene { background: Some(Color::hex(0xffffff)), ..Default::default() };
+        let mut scene = Scene {
+            background: Some(Color::hex(0xffffff)),
+            ..Default::default()
+        };
         // Hard black stripes, a few saturated shapes and some text: lots of edges to blur.
         let mut x = 0.;
         while x < w {
@@ -20,10 +23,22 @@ impl gyeol::App for Blur {
         for (i, c) in colors.into_iter().enumerate() {
             let x = 40. + i as f32 * 150.;
             scene.push_quad(Quad::new(Rect::new(x, 60., 110., 110.), Color::hex(c)).rounded(55.));
-            scene.push_quad(Quad::new(Rect::new(x + 20., h - 170., 110., 110.), Color::hex(c)).rounded(10.));
+            scene.push_quad(
+                Quad::new(Rect::new(x + 20., h - 170., 110., 110.), Color::hex(c)).rounded(10.),
+            );
         }
-        scene.push_text(Text::new((40., 200.), "Sharp text behind the glass: 결 gyeol 0123456789", 28., Color::hex(0xffffff)));
-        scene.push_text(Text::new((40., 250.), "Sharp text behind the glass: 결 gyeol 0123456789", 28., Color::hex(0x101820)));
+        scene.push_text(Text::new(
+            (40., 200.),
+            "Sharp text behind the glass: 결 gyeol 0123456789",
+            28.,
+            Color::hex(0xffffff),
+        ));
+        scene.push_text(Text::new(
+            (40., 250.),
+            "Sharp text behind the glass: 결 gyeol 0123456789",
+            28.,
+            Color::hex(0x101820),
+        ));
 
         let panel = |bounds, radius| {
             let quad = Quad::new(bounds, Color::hex(0xffffff).with_alpha(0.22))
@@ -31,14 +46,35 @@ impl gyeol::App for Blur {
                 .bordered(1., Color::hex(0xffffff).with_alpha(0.6))
                 .inset_shadowed(0., 1., 0., Color::hex(0xffffff).with_alpha(0.6))
                 .shadowed(0., 12., 30., Color::hex(0x101820).with_alpha(0.3));
-            if self.sharp { quad } else { quad.backdrop_blurred(24., 1.9) }
+            if self.sharp {
+                quad
+            } else {
+                quad.backdrop_blurred(24., 1.9)
+            }
         };
         scene.push_quad(panel(Rect::new(120., 110., 360., 220.), 28.));
-        scene.push_text(Text::new((150., 140.), "Glass panel", 28., Color::hex(0x101820)));
-        scene.push_text(Text::new((150., 186.), "blur 24, saturate 1.9", 16., Color::hex(0x101820)));
+        scene.push_text(Text::new(
+            (150., 140.),
+            "Glass panel",
+            28.,
+            Color::hex(0x101820),
+        ));
+        scene.push_text(Text::new(
+            (150., 186.),
+            "blur 24, saturate 1.9",
+            16.,
+            Color::hex(0x101820),
+        ));
         // A small panel with a tight blur, and one clipped by a parent rectangle.
         scene.push_quad(panel(Rect::new(w - 220., 60., 160., 100.), 16.).backdrop_blurred(6., 1.));
-        scene.push_quad(panel(Rect::new(w - 260., h - 200., 200., 140.), 20.).clipped(Some(Rect::new(w - 200., 0., 200., h))));
+        scene.push_quad(
+            panel(Rect::new(w - 260., h - 200., 200., 140.), 20.).clipped(Some(Rect::new(
+                w - 200.,
+                0.,
+                200.,
+                h,
+            ))),
+        );
         scene
     }
 }

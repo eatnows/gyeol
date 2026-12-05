@@ -7,8 +7,8 @@
 //!
 //! Keys: 0 fit the window, 1 actual size (1:1 pixels), E toggle erasing, C clear.
 use gyeol::{
-    div, image_surface, run_view_with, text, Color, Cx, Element, Event, ImageBuffer, ImageFilter, ImageView, Key, MouseButton, PixelRect,
-    PointerKind, ScrollDelta, View, WindowOptions,
+    Color, Cx, Element, Event, ImageBuffer, ImageFilter, ImageView, Key, MouseButton, PixelRect,
+    PointerKind, ScrollDelta, View, WindowOptions, div, image_surface, run_view_with, text,
 };
 
 const SIZE: u32 = 64;
@@ -30,7 +30,11 @@ impl Paint {
     fn new() -> Paint {
         Paint {
             canvas: ImageBuffer::new(SIZE, SIZE),
-            view: ImageView::new().checkerboard(Color::hex(0xffffff), Color::hex(0xe4e4e4), 10.).filter(ImageFilter::Auto).zoom(8.).pan(40., 60.),
+            view: ImageView::new()
+                .checkerboard(Color::hex(0xffffff), Color::hex(0xe4e4e4), 10.)
+                .filter(ImageFilter::Auto)
+                .zoom(8.)
+                .pan(40., 60.),
             last: None,
             pan_from: None,
             erase: false,
@@ -44,10 +48,16 @@ impl Paint {
     fn brush(&mut self, x: f32, y: f32, radius: f32, erase: bool) -> PixelRect {
         let mut dirty = PixelRect::default();
         let from = self.last.unwrap_or((x, y, radius));
-        let steps = ((x - from.0).hypot(y - from.1) / (radius.min(from.2).max(0.5) * 0.5)).ceil().max(1.) as u32;
+        let steps = ((x - from.0).hypot(y - from.1) / (radius.min(from.2).max(0.5) * 0.5))
+            .ceil()
+            .max(1.) as u32;
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
-            let (px, py, pr) = (from.0 + (x - from.0) * t, from.1 + (y - from.1) * t, from.2 + (radius - from.2) * t);
+            let (px, py, pr) = (
+                from.0 + (x - from.0) * t,
+                from.1 + (y - from.1) * t,
+                from.2 + (radius - from.2) * t,
+            );
             dirty = dirty.union(stamp(&self.canvas, px, py, pr, erase));
         }
         self.last = Some((x, y, radius));
@@ -58,8 +68,14 @@ impl Paint {
 /// One dot with a one-pixel soft edge, composited over (or erased from) the buffer.
 fn stamp(canvas: &ImageBuffer, x: f32, y: f32, radius: f32, erase: bool) -> PixelRect {
     let r = radius.max(0.5);
-    let (x0, y0) = ((x - r - 1.).floor().max(0.) as u32, (y - r - 1.).floor().max(0.) as u32);
-    let (x1, y1) = ((x + r + 1.).ceil().max(0.) as u32, (y + r + 1.).ceil().max(0.) as u32);
+    let (x0, y0) = (
+        (x - r - 1.).floor().max(0.) as u32,
+        (y - r - 1.).floor().max(0.) as u32,
+    );
+    let (x1, y1) = (
+        (x + r + 1.).ceil().max(0.) as u32,
+        (y + r + 1.).ceil().max(0.) as u32,
+    );
     let rect = PixelRect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0));
     canvas.edit(Some(rect), |pixels, width| {
         let height = pixels.len() as u32 / 4 / width;
@@ -75,8 +91,14 @@ fn stamp(canvas: &ImageBuffer, x: f32, y: f32, radius: f32, erase: bool) -> Pixe
                 for c in 0..4 {
                     // Premultiplied "over": src*coverage + dst*(1 - src_alpha*coverage); erasing keeps dst*(1 - coverage).
                     let src = if erase { 0. } else { INK[c] as f32 * coverage };
-                    let src_alpha = if erase { coverage } else { INK[3] as f32 / 255. * coverage };
-                    dst[c] = (src + dst[c] as f32 * (1. - src_alpha)).round().clamp(0., 255.) as u8;
+                    let src_alpha = if erase {
+                        coverage
+                    } else {
+                        INK[3] as f32 / 255. * coverage
+                    };
+                    dst[c] = (src + dst[c] as f32 * (1. - src_alpha))
+                        .round()
+                        .clamp(0., 255.) as u8;
                 }
             }
         }
@@ -90,7 +112,8 @@ impl View for Paint {
         let readout = format!(
             "zoom {:.2}x   {}   {}   revision {}",
             self.view.zoom,
-            self.hover.map_or("-".to_string(), |(x, y)| format!("pixel {x}, {y}")),
+            self.hover
+                .map_or("-".to_string(), |(x, y)| format!("pixel {x}, {y}")),
             if self.erase { "erasing" } else { "drawing" },
             self.canvas.revision()
         );
@@ -107,7 +130,12 @@ impl View for Paint {
                     .on_mouse_down(|s: &mut Paint, cx, e| {
                         s.last = None;
                         if e.button == MouseButton::Left {
-                            s.draw_at(e.local, e.pressure, e.pointer == PointerKind::Eraser, cx.pointer_samples().len());
+                            s.draw_at(
+                                e.local,
+                                e.pressure,
+                                e.pointer == PointerKind::Eraser,
+                                cx.pointer_samples().len(),
+                            );
                         } else {
                             s.pan_from = Some(e.local);
                         }
@@ -122,10 +150,18 @@ impl View for Paint {
                                 s.draw_at(e.local, e.pressure, e.pointer == PointerKind::Eraser, 0);
                             }
                             for p in samples {
-                                s.draw_at((p.pos.0 - origin.0, p.pos.1 - origin.1), p.pressure, p.kind == PointerKind::Eraser, 1);
+                                s.draw_at(
+                                    (p.pos.0 - origin.0, p.pos.1 - origin.1),
+                                    p.pressure,
+                                    p.kind == PointerKind::Eraser,
+                                    1,
+                                );
                             }
                         } else if let Some(from) = s.pan_from {
-                            s.view.pan = (s.view.pan.0 + e.local.0 - from.0, s.view.pan.1 + e.local.1 - from.1);
+                            s.view.pan = (
+                                s.view.pan.0 + e.local.0 - from.0,
+                                s.view.pan.1 + e.local.1 - from.1,
+                            );
                             s.pan_from = Some(e.local);
                         }
                     })
@@ -134,7 +170,13 @@ impl View for Paint {
                         s.pan_from = None;
                     }),
             )
-            .child(div().absolute().left(16.).top(12.).child(text(readout).text_size(14.).text_color(Color::hex(0xe8eaed))))
+            .child(
+                div().absolute().left(16.).top(12.).child(
+                    text(readout)
+                        .text_size(14.)
+                        .text_color(Color::hex(0xe8eaed)),
+                ),
+            )
     }
 
     fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -148,9 +190,16 @@ impl View for Paint {
                 };
                 self.view = self.view.zoom_at(*pos, dy.exp(), 0.5, 64.);
             }
-            Event::KeyDown { key: Key::Char(c), .. } => match c.to_ascii_lowercase().as_str() {
+            Event::KeyDown {
+                key: Key::Char(c), ..
+            } => match c.to_ascii_lowercase().as_str() {
                 "0" => self.view = self.view.fit((SIZE, SIZE), self.size, 40.),
-                "1" => self.view = self.view.zoom(1.).pan((self.size.0 - SIZE as f32) / 2., (self.size.1 - SIZE as f32) / 2.),
+                "1" => {
+                    self.view = self.view.zoom(1.).pan(
+                        (self.size.0 - SIZE as f32) / 2.,
+                        (self.size.1 - SIZE as f32) / 2.,
+                    )
+                }
                 "e" => self.erase = !self.erase,
                 "c" => self.canvas.edit(None, |p, _| p.fill(0)),
                 _ => {}
@@ -175,13 +224,16 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if let (Some("--snapshot"), Some(path)) = (args.first().map(String::as_str), args.get(1)) {
             let scale = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(2.);
-            let image = gyeol::snapshot::view(sample(), (520., 480.), scale).expect("render the snapshot");
+            let image =
+                gyeol::snapshot::view(sample(), (520., 480.), scale).expect("render the snapshot");
             image.save_png(path).expect("save the png");
             println!("wrote {path} ({}x{})", image.width, image.height);
             return;
         }
     }
-    let options = WindowOptions::new("gyeol image_surface").size(900., 600.).raw_pointer_samples(true);
+    let options = WindowOptions::new("gyeol image_surface")
+        .size(900., 600.)
+        .raw_pointer_samples(true);
     if let Err(e) = run_view_with(options, Paint::new()) {
         eprintln!("error: {e}");
         std::process::exit(1);
@@ -192,10 +244,18 @@ fn main() {
 #[cfg(feature = "snapshot")]
 fn sample() -> Paint {
     let mut p = Paint::new();
-    p.view = ImageView::new().checkerboard(Color::hex(0xffffff), Color::hex(0xe4e4e4), 10.).zoom(7.).pan(36., 40.);
+    p.view = ImageView::new()
+        .checkerboard(Color::hex(0xffffff), Color::hex(0xe4e4e4), 10.)
+        .zoom(7.)
+        .pan(36., 40.);
     for i in 0..=60 {
         let t = i as f32 / 60.;
-        p.brush(6. + t * 52., 32. + (t * std::f32::consts::TAU).sin() * 16., 0.8 + (t * std::f32::consts::PI).sin() * 3.2, false);
+        p.brush(
+            6. + t * 52.,
+            32. + (t * std::f32::consts::TAU).sin() * 16.,
+            0.8 + (t * std::f32::consts::PI).sin() * 3.2,
+            false,
+        );
     }
     p.last = None;
     for i in 0..=10 {
@@ -209,7 +269,7 @@ fn sample() -> Paint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gyeol::{testing::TestHost, PointerSample};
+    use gyeol::{PointerSample, testing::TestHost};
 
     fn alpha(p: &Paint, x: u32, y: u32) -> u8 {
         p.canvas.read(|px, w, _| px[((y * w + x) * 4 + 3) as usize])
@@ -255,7 +315,15 @@ mod tests {
         light.draw_at(light.view.image_to_local((30., 30.)), 0.1, false, 0);
         let mut hard = Paint::new();
         hard.draw_at(hard.view.image_to_local((30., 30.)), 1., false, 0);
-        let area = |p: &Paint| p.canvas.read(|px, _, _| px.chunks_exact(4).filter(|c| c[3] > 128).count());
-        assert!(area(&hard) > area(&light) * 4, "{} vs {}", area(&hard), area(&light));
+        let area = |p: &Paint| {
+            p.canvas
+                .read(|px, _, _| px.chunks_exact(4).filter(|c| c[3] > 128).count())
+        };
+        assert!(
+            area(&hard) > area(&light) * 4,
+            "{} vs {}",
+            area(&hard),
+            area(&light)
+        );
     }
 }

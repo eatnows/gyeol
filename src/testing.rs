@@ -7,8 +7,8 @@ use std::{
 
 use crate::{
     element::Cursor,
-    pointer::PointerSample,
     event::{Event, Ime, Key, Modifiers, MouseButton, ScrollDelta, SystemTheme},
+    pointer::PointerSample,
     scene::{Rect, Scene},
     shaper::Shaper,
     shell::{App, Cx, Platform},
@@ -60,7 +60,9 @@ impl Platform for Recorder {
     }
 
     fn pick_file(&self, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
-        self.picks.borrow_mut().push(format!("open {}", describe(filters)));
+        self.picks
+            .borrow_mut()
+            .push(format!("open {}", describe(filters)));
         self.next_pick.borrow_mut().take()
     }
 
@@ -69,7 +71,9 @@ impl Platform for Recorder {
     }
 
     fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
-        self.picks.borrow_mut().push(format!("path {}", describe(filters)));
+        self.picks
+            .borrow_mut()
+            .push(format!("path {}", describe(filters)));
         self.next_pick.borrow_mut().take()
     }
 
@@ -79,7 +83,9 @@ impl Platform for Recorder {
     }
 
     fn pick_save_path(&self, default_name: &str, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
-        self.picks.borrow_mut().push(format!("save {default_name} {}", describe(filters)));
+        self.picks
+            .borrow_mut()
+            .push(format!("save {default_name} {}", describe(filters)));
         self.next_pick.borrow_mut().take()
     }
 
@@ -89,7 +95,11 @@ impl Platform for Recorder {
 }
 
 fn describe(filters: &[(&str, &[&str])]) -> String {
-    filters.iter().map(|(name, exts)| format!("{name}:{}", exts.join(","))).collect::<Vec<_>>().join(";")
+    filters
+        .iter()
+        .map(|(name, exts)| format!("{name}:{}", exts.join(",")))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// A [`View`] running headlessly at a fixed window size (scale factor 1).
@@ -188,7 +198,15 @@ impl<S: View> TestHost<S> {
     /// [`View::close_requested`]; returns whether the app would exit, which [`TestHost::exited`] also
     /// reports afterwards.
     pub fn request_close_for_test(&mut self) -> bool {
-        let mut cx = Cx::new(&mut self.shaper, self.modifiers, self.size, self.scale, &self.platform, &mut self.wake_at).with_now(self.clock);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            self.size,
+            self.scale,
+            &self.platform,
+            &mut self.wake_at,
+        )
+        .with_now(self.clock);
         let allowed = self.host.close_requested(&mut cx);
         self.exit |= allowed || cx.close;
         self.frame();
@@ -284,7 +302,15 @@ impl<S: View> TestHost<S> {
     /// Paints a frame, as the shell does when the window asks for a redraw.
     pub fn frame(&mut self) -> &Scene {
         self.shaper.begin_frame();
-        let mut cx = Cx::new(&mut self.shaper, self.modifiers, self.size, self.scale, &self.platform, &mut self.wake_at).with_now(self.clock);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            self.size,
+            self.scale,
+            &self.platform,
+            &mut self.wake_at,
+        )
+        .with_now(self.clock);
         self.scene = self.host.scene(&mut cx);
         self.shaper.end_frame();
         &self.scene
@@ -302,7 +328,16 @@ impl<S: View> TestHost<S> {
     pub fn event(&mut self, event: Event) -> &Scene {
         let samples = std::mem::take(&mut self.pointer);
         let current = samples.last().copied();
-        let mut cx = Cx::new(&mut self.shaper, self.modifiers, self.size, self.scale, &self.platform, &mut self.wake_at).with_pointer(samples, current).with_now(self.clock);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            self.size,
+            self.scale,
+            &self.platform,
+            &mut self.wake_at,
+        )
+        .with_pointer(samples, current)
+        .with_now(self.clock);
         self.host.event(event, &mut cx);
         self.exit |= cx.close;
         self.frame()
@@ -324,12 +359,19 @@ impl<S: View> TestHost<S> {
     /// Presses the primary button as the `click_count`-th click in a row (2 = double click).
     pub fn mouse_down_n(&mut self, pos: (f32, f32), click_count: u32) {
         self.mouse_move(pos);
-        self.event(Event::MousePressed { button: MouseButton::Left, pos, click_count });
+        self.event(Event::MousePressed {
+            button: MouseButton::Left,
+            pos,
+            click_count,
+        });
     }
 
     pub fn mouse_up(&mut self, pos: (f32, f32)) {
         self.mouse_move(pos);
-        self.event(Event::MouseReleased { button: MouseButton::Left, pos });
+        self.event(Event::MouseReleased {
+            button: MouseButton::Left,
+            pos,
+        });
     }
 
     /// Presses and releases the primary button at `pos`.
@@ -350,7 +392,10 @@ impl<S: View> TestHost<S> {
             let all: Vec<&str> = self.scene.texts().map(|t| t.content.as_str()).collect();
             panic!("no text {content:?} on screen; there is {all:?}");
         };
-        let (w, h) = (self.shaper.width(&t.content, t.style), Shaper::line_height(t.style.size));
+        let (w, h) = (
+            self.shaper.width(&t.content, t.style),
+            Shaper::line_height(t.style.size),
+        );
         (t.origin.0 + w / 2., t.origin.1 + h / 2.)
     }
 
@@ -374,7 +419,14 @@ impl<S: View> TestHost<S> {
     pub fn pen_down(&mut self, sample: PointerSample) {
         let pos = sample.pos;
         self.pointer_event(Event::MouseMoved { pos }, vec![sample.with_pressure(0.)]);
-        self.pointer_event(Event::MousePressed { button: MouseButton::Left, pos, click_count: 1 }, vec![sample]);
+        self.pointer_event(
+            Event::MousePressed {
+                button: MouseButton::Left,
+                pos,
+                click_count: 1,
+            },
+            vec![sample],
+        );
     }
 
     /// A pen moving (dragging when it is down) through `samples`; the event is at the last one.
@@ -385,11 +437,21 @@ impl<S: View> TestHost<S> {
 
     /// The pen lifting at `pos`.
     pub fn pen_up(&mut self, pos: (f32, f32)) {
-        self.pointer_event(Event::MouseReleased { button: MouseButton::Left, pos }, vec![PointerSample::pen(pos, 0.)]);
+        self.pointer_event(
+            Event::MouseReleased {
+                button: MouseButton::Left,
+                pos,
+            },
+            vec![PointerSample::pen(pos, 0.)],
+        );
     }
 
     pub fn key(&mut self, key: Key, text: Option<&str>) -> &Scene {
-        self.event(Event::KeyDown { key, text: text.map(str::to_string), repeat: false })
+        self.event(Event::KeyDown {
+            key,
+            text: text.map(str::to_string),
+            repeat: false,
+        })
     }
 
     pub fn ime(&mut self, ime: Ime) -> &Scene {
@@ -401,7 +463,7 @@ impl<S: View> TestHost<S> {
 mod tests {
     use super::*;
     use crate::{
-        element::{div, text, Element},
+        element::{Element, div, text},
         scene::Color,
     };
 
@@ -417,9 +479,30 @@ mod tests {
             div()
                 .row()
                 .gap(20.)
-                .child(div().w(100.).h(40.).bg(IDLE).hover_bg(HOT).on_click(|s: &mut Counter, _| s.count += 1).child(text("inc")))
-                .child(div().w(100.).h(40.).bg(IDLE).on_click(|s: &mut Counter, _| s.count = 0).child(text("reset")))
-                .child(div().w(100.).h(40.).bg(IDLE).child(text(format!("count {}", self.count))))
+                .child(
+                    div()
+                        .w(100.)
+                        .h(40.)
+                        .bg(IDLE)
+                        .hover_bg(HOT)
+                        .on_click(|s: &mut Counter, _| s.count += 1)
+                        .child(text("inc")),
+                )
+                .child(
+                    div()
+                        .w(100.)
+                        .h(40.)
+                        .bg(IDLE)
+                        .on_click(|s: &mut Counter, _| s.count = 0)
+                        .child(text("reset")),
+                )
+                .child(
+                    div()
+                        .w(100.)
+                        .h(40.)
+                        .bg(IDLE)
+                        .child(text(format!("count {}", self.count))),
+                )
         }
     }
 
@@ -484,7 +567,12 @@ mod tests {
     }
 
     fn y_of(host: &TestHost<Rows>, content: &str) -> f32 {
-        host.scene().texts().find(|t| t.content == content).unwrap().origin.1
+        host.scene()
+            .texts()
+            .find(|t| t.content == content)
+            .unwrap()
+            .origin
+            .1
     }
 
     #[test]
@@ -496,10 +584,18 @@ mod tests {
         assert_eq!(y_of(&host, "row 1"), -20., "content moved up by 50");
 
         host.scroll((10., 10.), ScrollDelta::Lines(0., -1.));
-        assert_eq!(y_of(&host, "row 1"), -60., "one wheel notch is 40 logical pixels");
+        assert_eq!(
+            y_of(&host, "row 1"),
+            -60.,
+            "one wheel notch is 40 logical pixels"
+        );
 
         host.scroll((10., 10.), ScrollDelta::Pixels(0., -100_000.));
-        assert_eq!(y_of(&host, "row 19"), 60., "at the end the last row sits at the bottom of the 90px viewport");
+        assert_eq!(
+            y_of(&host, "row 19"),
+            60.,
+            "at the end the last row sits at the bottom of the 90px viewport"
+        );
 
         host.scroll((10., 10.), ScrollDelta::Pixels(0., 100_000.));
         assert_eq!(y_of(&host, "row 0"), 0., "back at the start");
@@ -527,7 +623,12 @@ mod tests {
 
     #[test]
     fn an_app_hook_sees_the_scroll_offset_after_element_routing() {
-        let mut host = TestHost::new(ScrollObserver { observed_offset: 0. }, (300., 300.));
+        let mut host = TestHost::new(
+            ScrollObserver {
+                observed_offset: 0.,
+            },
+            (300., 300.),
+        );
         host.scroll((10., 10.), ScrollDelta::Pixels(0., -50.));
         assert_eq!(host.state().observed_offset, 50.);
     }
@@ -555,7 +656,9 @@ mod tests {
     impl View for Big {
         fn view(&self, cx: &mut Cx) -> Element<Self> {
             let list = crate::list::uniform_list(cx, "big", 100_000, 20., |i| {
-                div().on_click(move |s: &mut Big, _| s.selected = Some(i)).child(text(format!("item {i}")))
+                div()
+                    .on_click(move |s: &mut Big, _| s.selected = Some(i))
+                    .child(text(format!("item {i}")))
             });
             div().child(list.h(100.))
         }
@@ -570,17 +673,36 @@ mod tests {
         let mut host = TestHost::new(Big { selected: None }, (300., 300.));
         host.frame(); // the second frame knows the real viewport (100px), the first used the window's height
         let shown = texts(&host);
-        assert!(shown.len() <= 100 / 20 + 2 * 2 + 1, "5 visible rows plus a little overscan, got {}", shown.len());
+        assert!(
+            shown.len() <= 100 / 20 + 2 * 2 + 1,
+            "5 visible rows plus a little overscan, got {}",
+            shown.len()
+        );
         assert_eq!(shown[0], "item 0");
 
         host.scroll((10., 10.), ScrollDelta::Pixels(0., -10_000.));
         let shown = texts(&host);
-        assert!(shown.len() <= 10, "still only a handful of rows, got {}", shown.len());
-        let row500 = host.scene().texts().find(|t| t.content == "item 500").expect("row 500 is on screen");
-        assert_eq!(row500.origin.1, 0., "500 rows of 20px scrolled off: row 500 is at the top");
+        assert!(
+            shown.len() <= 10,
+            "still only a handful of rows, got {}",
+            shown.len()
+        );
+        let row500 = host
+            .scene()
+            .texts()
+            .find(|t| t.content == "item 500")
+            .expect("row 500 is on screen");
+        assert_eq!(
+            row500.origin.1, 0.,
+            "500 rows of 20px scrolled off: row 500 is at the top"
+        );
 
         host.click_text("item 502");
-        assert_eq!(host.state().selected, Some(502), "clicks reach the right row");
+        assert_eq!(
+            host.state().selected,
+            Some(502),
+            "clicks reach the right row"
+        );
     }
 
     #[test]
@@ -591,8 +713,15 @@ mod tests {
         let shown = texts(&host);
         assert!(shown.contains(&"item 99999".to_string()), "{shown:?}");
         assert!(shown.len() <= 10);
-        let last = host.scene().texts().find(|t| t.content == "item 99999").unwrap();
-        assert_eq!(last.origin.1, 80., "the last 20px row ends at the bottom of the 100px viewport");
+        let last = host
+            .scene()
+            .texts()
+            .find(|t| t.content == "item 99999")
+            .unwrap();
+        assert_eq!(
+            last.origin.1, 80.,
+            "the last 20px row ends at the bottom of the 100px viewport"
+        );
     }
 
     #[derive(Default)]
@@ -607,11 +736,22 @@ mod tests {
                 .w(100.)
                 .h(100.)
                 .bg(Color::hex(0xdddddd))
-                .on_mouse_down(|s: &mut Pad, _, e| s.log.push(format!("down {:?} n={}", e.local, e.click_count)))
+                .on_mouse_down(|s: &mut Pad, _, e| {
+                    s.log
+                        .push(format!("down {:?} n={}", e.local, e.click_count))
+                })
                 .on_drag(|s: &mut Pad, _, e| s.log.push(format!("drag {:?}", e.local)))
                 .on_mouse_up(|s: &mut Pad, _, e| s.log.push(format!("up {:?}", e.local)));
-            let plain = div().w(100.).h(100.).on_mouse_down(|s: &mut Pad, _, _| s.log.push("plain down".into()));
-            div().row().gap(20.).child(div().w(20.).h(20.)).child(pad).child(plain)
+            let plain = div()
+                .w(100.)
+                .h(100.)
+                .on_mouse_down(|s: &mut Pad, _, _| s.log.push("plain down".into()));
+            div()
+                .row()
+                .gap(20.)
+                .child(div().w(20.).h(20.))
+                .child(pad)
+                .child(plain)
         }
     }
 
@@ -626,7 +766,12 @@ mod tests {
         host.mouse_move((60., 60.));
         assert_eq!(
             host.state().log,
-            ["down (10.0, 30.0) n=2", "drag (50.0, 40.0)", "drag (260.0, 150.0)", "up (260.0, 150.0)"],
+            [
+                "down (10.0, 30.0) n=2",
+                "drag (50.0, 40.0)",
+                "drag (260.0, 150.0)",
+                "up (260.0, 150.0)"
+            ],
             "moves outside the pad still reach it while pressed; nothing after the release"
         );
     }
@@ -637,7 +782,11 @@ mod tests {
         host.mouse_down((200., 50.));
         host.mouse_move((50., 50.));
         host.mouse_up((50., 50.));
-        assert_eq!(host.state().log, ["plain down"], "no drag or release events for it");
+        assert_eq!(
+            host.state().log,
+            ["plain down"],
+            "no drag or release events for it"
+        );
     }
 
     /// Keys go to the app's `event` hook; it can use the clipboard and ask for regions to be revealed.
@@ -658,15 +807,25 @@ mod tests {
 
         fn event(&mut self, event: &Event, cx: &mut Cx) {
             match event {
-                Event::KeyDown { key: Key::Char(c), .. } if c == "c" && cx.modifiers.command() => {
+                Event::KeyDown {
+                    key: Key::Char(c), ..
+                } if c == "c" && cx.modifiers.command() => {
                     cx.set_clipboard_text(&format!("copied:{}", self.typed));
                 }
-                Event::KeyDown { key: Key::Char(c), .. } if c == "v" && cx.modifiers.command() => self.pasted = cx.clipboard_text(),
-                Event::KeyDown { key: Key::Char(c), text: Some(t), .. } if c == "j" => {
+                Event::KeyDown {
+                    key: Key::Char(c), ..
+                } if c == "v" && cx.modifiers.command() => self.pasted = cx.clipboard_text(),
+                Event::KeyDown {
+                    key: Key::Char(c),
+                    text: Some(t),
+                    ..
+                } if c == "j" => {
                     self.typed.push_str(t);
                     cx.scroll_to_reveal("rows", Rect::new(0., 15. * 30., 10., 30.));
                 }
-                Event::KeyDown { key: Key::Char(c), .. } if c == "k" => cx.scroll_to_reveal("rows", Rect::new(0., 0., 10., 30.)),
+                Event::KeyDown {
+                    key: Key::Char(c), ..
+                } if c == "k" => cx.scroll_to_reveal("rows", Rect::new(0., 0., 10., 30.)),
                 _ => {}
             }
         }
@@ -676,7 +835,11 @@ mod tests {
     fn the_app_hook_gets_keys_and_can_use_the_clipboard() {
         let mut host = TestHost::new(Keys::default(), (300., 300.));
         host.key(Key::Char("j".into()), Some("j"));
-        host.set_modifiers(Modifiers { logo: true, ctrl: true, ..Default::default() });
+        host.set_modifiers(Modifiers {
+            logo: true,
+            ctrl: true,
+            ..Default::default()
+        });
         host.key(Key::Char("c".into()), Some("c"));
         assert_eq!(host.clipboard().as_deref(), Some("copied:j"));
         host.set_clipboard("from elsewhere");
@@ -688,11 +851,23 @@ mod tests {
     fn scroll_to_reveal_moves_the_least_needed() {
         let mut host = TestHost::new(Keys::default(), (300., 300.));
         host.key(Key::Char("j".into()), Some("j"));
-        assert_eq!(host.scroll_offset("rows").1, 15. * 30. + 30. - 90., "row 15 is brought to the bottom edge");
+        assert_eq!(
+            host.scroll_offset("rows").1,
+            15. * 30. + 30. - 90.,
+            "row 15 is brought to the bottom edge"
+        );
         host.key(Key::Char("j".into()), Some("j"));
-        assert_eq!(host.scroll_offset("rows").1, 15. * 30. + 30. - 90., "already visible: no movement");
+        assert_eq!(
+            host.scroll_offset("rows").1,
+            15. * 30. + 30. - 90.,
+            "already visible: no movement"
+        );
         host.key(Key::Char("k".into()), Some("k"));
-        assert_eq!(host.scroll_offset("rows").1, 0., "row 0 is brought back to the top");
+        assert_eq!(
+            host.scroll_offset("rows").1,
+            0.,
+            "row 0 is brought back to the top"
+        );
     }
 
     struct Slider {
@@ -710,7 +885,15 @@ mod tests {
                 .on_mouse_down(|s: &mut Slider, _, e| s.events.push(("down", e)))
                 .on_drag(|s: &mut Slider, _, e| s.events.push(("drag", e)))
                 .on_mouse_up(|s: &mut Slider, _, e| s.events.push(("up", e)));
-            div().child(div().id("list").h(150.).overflow_y_scroll().child(div().h(100.)).child(bar).child(div().h(300.)))
+            div().child(
+                div()
+                    .id("list")
+                    .h(150.)
+                    .overflow_y_scroll()
+                    .child(div().h(100.))
+                    .child(bar)
+                    .child(div().h(300.)),
+            )
         }
     }
 
@@ -722,13 +905,21 @@ mod tests {
         let (kind, down) = host.state().events[0];
         assert_eq!(kind, "down");
         assert_eq!((down.size, down.local), ((200., 20.), (50., 10.)));
-        assert_eq!(down.local.0 / down.size.0, 0.25, "a quarter of the way across");
+        assert_eq!(
+            down.local.0 / down.size.0,
+            0.25,
+            "a quarter of the way across"
+        );
 
         // Drag far outside the bar (to the right and below it): still the bar's size, local runs past it.
         host.mouse_move((390., 290.));
         let (kind, drag) = *host.state().events.last().unwrap();
         assert_eq!(kind, "drag");
-        assert_eq!(drag.size, (200., 20.), "the captured element's size, not what is under the pointer");
+        assert_eq!(
+            drag.size,
+            (200., 20.),
+            "the captured element's size, not what is under the pointer"
+        );
         assert_eq!(drag.local, (390., 190.));
         host.mouse_up((10., 5.));
         let (kind, up) = *host.state().events.last().unwrap();
@@ -738,7 +929,11 @@ mod tests {
         host.scroll((10., 10.), ScrollDelta::Pixels(0., -40.));
         host.mouse_down((100., 70.));
         let (_, down) = *host.state().events.last().unwrap();
-        assert_eq!((down.size, down.local), ((200., 20.), (100., 10.)), "scrolling included");
+        assert_eq!(
+            (down.size, down.local),
+            ((200., 20.), (100., 10.)),
+            "scrolling included"
+        );
     }
 
     struct Divider;
@@ -746,13 +941,13 @@ mod tests {
     impl View for Divider {
         fn view(&self, _: &mut Cx) -> Element<Self> {
             let glow = Color::hex(0xff8800);
-            div().child(
-                div()
-                    .w(300.)
-                    .h(2.)
-                    .bg(Color::hex(0x444444))
-                    .hover(|h| h.bg_layers([crate::scene::Gradient::linear(90.).stop(Color::TRANSPARENT).stop(glow).stop(Color::TRANSPARENT)]).shadows([crate::scene::Shadow::new(0., 0., 10., 0., glow)])),
-            )
+            div().child(div().w(300.).h(2.).bg(Color::hex(0x444444)).hover(|h| {
+                h.bg_layers([crate::scene::Gradient::linear(90.)
+                    .stop(Color::TRANSPARENT)
+                    .stop(glow)
+                    .stop(Color::TRANSPARENT)])
+                    .shadows([crate::scene::Shadow::new(0., 0., 10., 0., glow)])
+            }))
         }
     }
 
@@ -763,9 +958,16 @@ mod tests {
         host.mouse_move((350., 50.)); // the host starts with the pointer at (0, 0), which is over the divider
         assert!(quad(&host).gradients.is_empty() && quad(&host).shadows.is_empty());
         host.mouse_move((100., 1.));
-        assert_eq!((quad(&host).gradients.len(), quad(&host).shadows.len()), (1, 1), "entered");
+        assert_eq!(
+            (quad(&host).gradients.len(), quad(&host).shadows.len()),
+            (1, 1),
+            "entered"
+        );
         host.mouse_move((350., 50.));
-        assert!(quad(&host).gradients.is_empty() && quad(&host).shadows.is_empty(), "left");
+        assert!(
+            quad(&host).gradients.is_empty() && quad(&host).shadows.is_empty(),
+            "left"
+        );
     }
 
     struct Cursors;
@@ -785,13 +987,26 @@ mod tests {
     #[test]
     fn the_new_cursors_are_reported_over_their_elements_and_map_to_window_cursors() {
         let mut host = TestHost::new(Cursors, (400., 100.));
-        for (x, cursor) in [(25., Cursor::ResizeHorizontal), (75., Cursor::ResizeVertical), (125., Cursor::Grab), (175., Cursor::Grabbing), (225., Cursor::NotAllowed), (350., Cursor::Default)] {
+        for (x, cursor) in [
+            (25., Cursor::ResizeHorizontal),
+            (75., Cursor::ResizeVertical),
+            (125., Cursor::Grab),
+            (175., Cursor::Grabbing),
+            (225., Cursor::NotAllowed),
+            (350., Cursor::Default),
+        ] {
             host.mouse_move((x, 25.));
             assert_eq!(host.cursor(), cursor);
         }
         use winit::window::CursorIcon;
-        assert_eq!(CursorIcon::from(Cursor::ResizeHorizontal), CursorIcon::ColResize);
-        assert_eq!(CursorIcon::from(Cursor::ResizeVertical), CursorIcon::RowResize);
+        assert_eq!(
+            CursorIcon::from(Cursor::ResizeHorizontal),
+            CursorIcon::ColResize
+        );
+        assert_eq!(
+            CursorIcon::from(Cursor::ResizeVertical),
+            CursorIcon::RowResize
+        );
         assert_eq!(CursorIcon::from(Cursor::Grab), CursorIcon::Grab);
         assert_eq!(CursorIcon::from(Cursor::Grabbing), CursorIcon::Grabbing);
         assert_eq!(CursorIcon::from(Cursor::NotAllowed), CursorIcon::NotAllowed);
@@ -817,29 +1032,67 @@ mod tests {
                 .bg(IDLE)
                 .on_mouse_down_outside(|s: &mut Menu, _| s.outside += 1)
                 .on_click(|s: &mut Menu, _| s.inside_clicks += 1)
-                .child(div().absolute().left(10.).top(30.).w(30.).h(40.).bg(HOT).on_click(|s: &mut Menu, _| s.inside_clicks += 10));
-            let banner = div().overlay().left(100.).top(20.).w(60.).h(40.).bg(HOT).on_click(|_, _| {});
-            div().child(panel).child(if self.opened { banner } else { div() }).child(div().absolute().left(200.).top(100.).w(50.).h(50.).bg(IDLE))
+                .child(
+                    div()
+                        .absolute()
+                        .left(10.)
+                        .top(30.)
+                        .w(30.)
+                        .h(40.)
+                        .bg(HOT)
+                        .on_click(|s: &mut Menu, _| s.inside_clicks += 10),
+                );
+            let banner = div()
+                .overlay()
+                .left(100.)
+                .top(20.)
+                .w(60.)
+                .h(40.)
+                .bg(HOT)
+                .on_click(|_, _| {});
+            div()
+                .child(panel)
+                .child(if self.opened { banner } else { div() })
+                .child(div().absolute().left(200.).top(100.).w(50.).h(50.).bg(IDLE))
         }
     }
 
     #[test]
     fn an_outside_press_fires_only_outside_the_element_its_descendants_and_not_under_an_overlay() {
-        let mut host = TestHost::new(Menu { outside: 0, inside_clicks: 0, opened: false }, (400., 300.));
+        let mut host = TestHost::new(
+            Menu {
+                outside: 0,
+                inside_clicks: 0,
+                opened: false,
+            },
+            (400., 300.),
+        );
         host.mouse_down((50., 40.)); // inside the panel
         host.mouse_down((40., 80.)); // on the descendant, below the panel's box
-        assert_eq!(host.state().outside, 0, "presses on the element and on its descendants are not outside");
+        assert_eq!(
+            host.state().outside,
+            0,
+            "presses on the element and on its descendants are not outside"
+        );
         host.mouse_down((300., 200.)); // far away
         host.mouse_down((110., 40.)); // inside the panel's box (20..120), no overlay yet
         assert_eq!(host.state().outside, 1);
         host.state_mut().opened = true;
         host.frame();
         host.mouse_down((110., 40.)); // still inside the panel's box, but the banner overlay (100..160) covers it
-        assert_eq!(host.state().outside, 2, "a press that lands on an overlay above counts as outside");
+        assert_eq!(
+            host.state().outside,
+            2,
+            "a press that lands on an overlay above counts as outside"
+        );
         host.mouse_down((60., 40.)); // inside the panel, away from the banner
         assert_eq!(host.state().outside, 2);
         host.click((110., 40.));
-        assert_eq!(host.state().inside_clicks, 0, "and the overlay blocked the click on the panel under it");
+        assert_eq!(
+            host.state().inside_clicks,
+            0,
+            "and the overlay blocked the click on the panel under it"
+        );
     }
 
     #[derive(Default)]
@@ -850,12 +1103,20 @@ mod tests {
 
     impl View for PenPad {
         fn view(&self, _cx: &mut Cx) -> Element<PenPad> {
-            div().child(div()
-                .w(200.)
-                .h(200.)
-                .on_mouse_down(|s: &mut PenPad, _, e| s.log.push(("down", e.pointer, e.pressure, e.tilt)))
-                .on_drag(|s: &mut PenPad, _, e| s.log.push(("drag", e.pointer, e.pressure, e.tilt)))
-                .on_mouse_up(|s: &mut PenPad, _, e| s.log.push(("up", e.pointer, e.pressure, e.tilt))))
+            div().child(
+                div()
+                    .w(200.)
+                    .h(200.)
+                    .on_mouse_down(|s: &mut PenPad, _, e| {
+                        s.log.push(("down", e.pointer, e.pressure, e.tilt))
+                    })
+                    .on_drag(|s: &mut PenPad, _, e| {
+                        s.log.push(("drag", e.pointer, e.pressure, e.tilt))
+                    })
+                    .on_mouse_up(|s: &mut PenPad, _, e| {
+                        s.log.push(("up", e.pointer, e.pressure, e.tilt))
+                    }),
+            )
         }
 
         fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -875,7 +1136,11 @@ mod tests {
         let log = &h.state().log;
         assert_eq!(log[0], ("down", PointerKind::Pen, 0.4, Some((0.5, -0.25))));
         assert_eq!(log[1], ("drag", PointerKind::Pen, 0.6, Some((0.5, -0.25))));
-        assert_eq!((log[2].0, log[2].1, log[2].2), ("up", PointerKind::Pen, 0.), "lifting reports zero pressure");
+        assert_eq!(
+            (log[2].0, log[2].1, log[2].2),
+            ("up", PointerKind::Pen, 0.),
+            "lifting reports zero pressure"
+        );
     }
 
     #[test]
@@ -883,12 +1148,18 @@ mod tests {
         use crate::{PointerKind, PointerSample};
         let mut h = TestHost::new(PenPad::default(), (300., 300.));
         h.pen_down(PointerSample::pen((10., 10.), 0.5).eraser());
-        let burst = (1..=5).map(|i| PointerSample::pen((10. + i as f32, 10.), i as f32 / 10.).eraser()).collect::<Vec<_>>();
+        let burst = (1..=5)
+            .map(|i| PointerSample::pen((10. + i as f32, 10.), i as f32 / 10.).eraser())
+            .collect::<Vec<_>>();
         h.pen_move(burst);
         let log = &h.state().log;
         assert_eq!(log[1].1, PointerKind::Eraser);
         assert_eq!(log[1].2, 0.5, "the event reports its own (last) sample");
-        assert_eq!(*h.state().samples_seen.last().unwrap(), 5, "all five samples since the last event");
+        assert_eq!(
+            *h.state().samples_seen.last().unwrap(),
+            5,
+            "all five samples since the last event"
+        );
     }
 
     #[test]
@@ -902,7 +1173,10 @@ mod tests {
         assert_eq!(log[0], ("down", PointerKind::Mouse, 1., None));
         assert_eq!(log[1], ("drag", PointerKind::Mouse, 1., None));
         assert_eq!(log[2], ("up", PointerKind::Mouse, 0., None));
-        assert!(h.state().samples_seen.iter().all(|n| *n == 0), "no platform samples: the list is empty");
+        assert!(
+            h.state().samples_seen.iter().all(|n| *n == 0),
+            "no platform samples: the list is empty"
+        );
     }
 
     /// Counts ticks.
@@ -926,14 +1200,23 @@ mod tests {
     }
 
     fn clock(interval: Option<Duration>) -> TestHost<Clock> {
-        TestHost::new(Clock { ticks: Vec::new(), interval }, (100., 50.))
+        TestHost::new(
+            Clock {
+                ticks: Vec::new(),
+                interval,
+            },
+            (100., 50.),
+        )
     }
 
     #[test]
     fn tick_runs_before_view_on_every_frame_so_the_scene_shows_its_changes() {
         let mut h = clock(None);
         assert_eq!(h.state().ticks.len(), 1, "the first frame ticks");
-        assert!(h.scene().texts().any(|t| t.content == "1 ticks"), "view saw the state tick had just changed");
+        assert!(
+            h.scene().texts().any(|t| t.content == "1 ticks"),
+            "view saw the state tick had just changed"
+        );
         h.frame();
         h.mouse_move((5., 5.)); // an event also paints a frame
         assert_eq!(h.state().ticks.len(), 3);
@@ -955,7 +1238,10 @@ mod tests {
         let ticks = &h.state().ticks;
         assert_eq!(ticks.len(), 5, "three more fell due within 350ms");
         // Each tick saw the moment it was due, not the end of the advance.
-        let offsets: Vec<u128> = ticks.iter().map(|t| t.duration_since(start).as_millis()).collect();
+        let offsets: Vec<u128> = ticks
+            .iter()
+            .map(|t| t.duration_since(start).as_millis())
+            .collect();
         assert_eq!(offsets, [0, 100, 200, 300, 400]);
         assert_eq!(h.now().duration_since(start), Duration::from_millis(450));
         assert!(h.scene().texts().any(|t| t.content == "5 ticks"));
@@ -995,7 +1281,11 @@ mod tests {
         let mut h = TestHost::new(Opts::default(), (50., 50.));
         h.set_reduce_motion(true);
         h.set_reduce_motion(false);
-        assert_eq!(h.state().motion, [true, false], "the app is notified and reads the new value");
+        assert_eq!(
+            h.state().motion,
+            [true, false],
+            "the app is notified and reads the new value"
+        );
     }
 
     #[test]
@@ -1005,14 +1295,18 @@ mod tests {
         assert_eq!(h.state().events, 0);
         h.set_reduce_transparency(true);
         h.set_reduce_transparency(false);
-        assert_eq!((h.state().events, h.state().seen.as_slice()), (2, &[true, false][..]), "the app sees each change, with the new value already in effect");
+        assert_eq!(
+            (h.state().events, h.state().seen.as_slice()),
+            (2, &[true, false][..]),
+            "the app sees each change, with the new value already in effect"
+        );
     }
 }
 
 #[cfg(test)]
 mod close_tests {
     use super::*;
-    use crate::{div, Color, Element};
+    use crate::{Color, Element, div};
 
     struct Guard {
         dirty: bool,
@@ -1021,7 +1315,14 @@ mod close_tests {
 
     impl View for Guard {
         fn view(&self, _cx: &mut Cx) -> Element<Guard> {
-            div().child(div().id("btn").w(50.).h(20.).bg(Color::hex(0x888888)).on_click(|_: &mut Guard, cx| cx.request_close()))
+            div().child(
+                div()
+                    .id("btn")
+                    .w(50.)
+                    .h(20.)
+                    .bg(Color::hex(0x888888))
+                    .on_click(|_: &mut Guard, cx| cx.request_close()),
+            )
         }
         fn close_requested(&mut self, _cx: &mut Cx) -> bool {
             self.asked += 1;
@@ -1031,7 +1332,13 @@ mod close_tests {
 
     #[test]
     fn a_refused_close_keeps_the_window_until_the_app_closes_it() {
-        let mut h = TestHost::new(Guard { dirty: true, asked: 0 }, (200., 100.));
+        let mut h = TestHost::new(
+            Guard {
+                dirty: true,
+                asked: 0,
+            },
+            (200., 100.),
+        );
         assert!(!h.request_close_for_test());
         assert!(!h.exited());
         h.click((10., 10.));
@@ -1041,7 +1348,13 @@ mod close_tests {
 
     #[test]
     fn an_allowed_close_exits_and_the_default_allows() {
-        let mut h = TestHost::new(Guard { dirty: false, asked: 0 }, (200., 100.));
+        let mut h = TestHost::new(
+            Guard {
+                dirty: false,
+                asked: 0,
+            },
+            (200., 100.),
+        );
         assert!(h.request_close_for_test());
         assert!(h.exited());
         struct Plain;
@@ -1057,7 +1370,7 @@ mod close_tests {
 #[cfg(test)]
 mod wrap_tests {
     use super::*;
-    use crate::{div, text, Color, Element};
+    use crate::{Color, Element, div, text};
 
     const LONG: &str = "The quick brown fox jumps over the lazy dog and keeps running far past the edge of the bubble";
 
@@ -1067,12 +1380,18 @@ mod wrap_tests {
         fn view(&self, _cx: &mut Cx) -> Element<Bubble> {
             let t = text(self.0).text_size(14.);
             let t = if self.1 { t.wrap_text() } else { t };
-            div().p(10.).child(div().max_w(200.).bg(Color::hex(0xdddddd)).child(t))
+            div()
+                .p(10.)
+                .child(div().max_w(200.).bg(Color::hex(0xdddddd)).child(t))
         }
     }
 
     fn bubble(h: &TestHost<Bubble>) -> Rect {
-        let q = h.scene().quads().find(|q| q.background.a > 0.9).expect("the bubble quad");
+        let q = h
+            .scene()
+            .quads()
+            .find(|q| q.background.a > 0.9)
+            .expect("the bubble quad");
         q.bounds
     }
 
@@ -1094,7 +1413,15 @@ mod wrap_tests {
         assert_eq!(bubble(&short).h, one_line);
         let unwrapped = TestHost::new(Bubble(LONG, false), (400., 400.));
         assert_eq!(bubble(&unwrapped).h, one_line, "wrapping is opt-in");
-        assert!(unwrapped.scene().texts().next().unwrap().wrap_width.is_none());
+        assert!(
+            unwrapped
+                .scene()
+                .texts()
+                .next()
+                .unwrap()
+                .wrap_width
+                .is_none()
+        );
     }
 
     #[test]
@@ -1102,7 +1429,13 @@ mod wrap_tests {
         let one_line = Shaper::line_height(14.);
         let nl = TestHost::new(Bubble("one\ntwo\nthree", true), (400., 400.));
         assert_eq!(bubble(&nl).h, 3. * one_line);
-        let ko = TestHost::new(Bubble("가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하", true), (400., 400.));
+        let ko = TestHost::new(
+            Bubble(
+                "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사아자차카타파하",
+                true,
+            ),
+            (400., 400.),
+        );
         let b = bubble(&ko);
         assert!(b.h >= 2. * one_line && b.w <= 200.01, "{b:?}");
     }
@@ -1111,17 +1444,24 @@ mod wrap_tests {
 #[cfg(test)]
 mod maximize_tests {
     use super::*;
-    use crate::{div, Color, Element};
+    use crate::{Color, Element, div};
 
     struct TitleBar;
 
     impl View for TitleBar {
         fn view(&self, _cx: &mut Cx) -> Element<TitleBar> {
-            div().child(div().id("bar").w(100.).h(30.).bg(Color::hex(0x888888)).on_mouse_down(|_: &mut TitleBar, cx, e| {
-                if e.click_count == 2 {
-                    cx.toggle_maximized();
-                }
-            }))
+            div().child(
+                div()
+                    .id("bar")
+                    .w(100.)
+                    .h(30.)
+                    .bg(Color::hex(0x888888))
+                    .on_mouse_down(|_: &mut TitleBar, cx, e| {
+                        if e.click_count == 2 {
+                            cx.toggle_maximized();
+                        }
+                    }),
+            )
         }
     }
 
@@ -1138,7 +1478,7 @@ mod maximize_tests {
 #[cfg(test)]
 mod rotate_tests {
     use super::*;
-    use crate::{div, Color, ElementId, Cx, Element};
+    use crate::{Color, Cx, Element, ElementId, div};
 
     struct Chevron {
         open: bool,
@@ -1146,13 +1486,28 @@ mod rotate_tests {
 
     impl View for Chevron {
         fn view(&self, _cx: &mut Cx) -> Element<Self> {
-            let arrow = div().id(ElementId::new("arrow")).w(20.).h(20.).bg(Color::hex(0xff0000)).rotate(if self.open { 90. } else { 0. }).rotate_transition(Duration::from_millis(150));
-            div().child(arrow).child(div().w(50.).h(20.).on_click(|s: &mut Chevron, _| s.open = !s.open))
+            let arrow = div()
+                .id(ElementId::new("arrow"))
+                .w(20.)
+                .h(20.)
+                .bg(Color::hex(0xff0000))
+                .rotate(if self.open { 90. } else { 0. })
+                .rotate_transition(Duration::from_millis(150));
+            div().child(arrow).child(
+                div()
+                    .w(50.)
+                    .h(20.)
+                    .on_click(|s: &mut Chevron, _| s.open = !s.open),
+            )
         }
     }
 
     fn angle(h: &TestHost<Chevron>) -> f32 {
-        h.scene().quads().find(|q| q.background.r == 1.).map(|q| q.transform.b.atan2(q.transform.a).to_degrees()).expect("arrow")
+        h.scene()
+            .quads()
+            .find(|q| q.background.r == 1.)
+            .map(|q| q.transform.b.atan2(q.transform.a).to_degrees())
+            .expect("arrow")
     }
 
     #[test]
@@ -1161,7 +1516,10 @@ mod rotate_tests {
         assert_eq!(angle(&h), 0.);
         h.state_mut().open = true;
         h.frame();
-        assert!(angle(&h) < 1., "the first frame of the change has barely moved");
+        assert!(
+            angle(&h) < 1.,
+            "the first frame of the change has barely moved"
+        );
         h.advance(Duration::from_millis(75));
         let mid = angle(&h);
         assert!(mid > 20. && mid < 70., "halfway through: {mid}");
@@ -1174,7 +1532,7 @@ mod rotate_tests {
 #[cfg(test)]
 mod state_tests {
     use super::*;
-    use crate::{div, text, Color, Cx, Element, NamedKey};
+    use crate::{Color, Cx, Element, NamedKey, div, text};
 
     #[derive(Default)]
     struct Buttons {
@@ -1186,7 +1544,13 @@ mod state_tests {
         fn view(&self, _cx: &mut Cx) -> Element<Self> {
             let idle = Color::hex(0x101010);
             let button = |name: &'static str, off: bool| {
-                div().id(name).w(80.).h(30.).bg(idle).focusable().disabled(off)
+                div()
+                    .id(name)
+                    .w(80.)
+                    .h(30.)
+                    .bg(idle)
+                    .focusable()
+                    .disabled(off)
                     .hover(|h| h.bg(Color::hex(0x202020)))
                     .pressed(|p| p.bg(Color::hex(0x303030)))
                     .focus_visible(|f| f.border_color(Color::hex(0xff00ff)))
@@ -1194,7 +1558,12 @@ mod state_tests {
                     .on_click(move |s: &mut Buttons, _| s.clicks.push(name))
                     .child(text(name))
             };
-            div().col().child(button("a", false)).child(button("b", self.off)).child(button("c", false)).child(div().id("blank").w(80.).h(30.))
+            div()
+                .col()
+                .child(button("a", false))
+                .child(button("b", self.off))
+                .child(button("c", false))
+                .child(div().id("blank").w(80.).h(30.))
         }
     }
 
@@ -1203,11 +1572,19 @@ mod state_tests {
     }
 
     fn ring(h: &TestHost<Buttons>) -> Vec<usize> {
-        h.scene().quads().enumerate().filter(|(_, q)| q.border_color == Color::hex(0xff00ff)).map(|(i, _)| i).collect()
+        h.scene()
+            .quads()
+            .enumerate()
+            .filter(|(_, q)| q.border_color == Color::hex(0xff00ff))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     fn tab(h: &mut TestHost<Buttons>, back: bool) {
-        h.set_modifiers(Modifiers { shift: back, ..Default::default() });
+        h.set_modifiers(Modifiers {
+            shift: back,
+            ..Default::default()
+        });
         h.key(Key::Named(NamedKey::Tab), None);
         h.set_modifiers(Modifiers::default());
     }
@@ -1224,7 +1601,10 @@ mod state_tests {
         h.mouse_move((10., 10.));
         assert_eq!(shade(&h, 0), 0x30, "and back on: pressed again");
         h.mouse_up((10., 10.));
-        assert_eq!((shade(&h, 0), h.state().clicks.as_slice()), (0x20, &["a"][..]));
+        assert_eq!(
+            (shade(&h, 0), h.state().clicks.as_slice()),
+            (0x20, &["a"][..])
+        );
     }
 
     #[test]
@@ -1253,18 +1633,36 @@ mod state_tests {
         h.click((10., 40.));
         assert!(ring(&h).is_empty(), "no focus-visible after a mouse click");
         h.key(Key::Named(NamedKey::Enter), None);
-        assert_eq!(h.state().clicks, ["b", "b"], "but the clicked button has focus, so Enter clicks it too");
+        assert_eq!(
+            h.state().clicks,
+            ["b", "b"],
+            "but the clicked button has focus, so Enter clicks it too"
+        );
         tab(&mut h, false);
-        assert_eq!(ring(&h), [2], "Tab continues from the clicked one, and now shows the ring");
+        assert_eq!(
+            ring(&h),
+            [2],
+            "Tab continues from the clicked one, and now shows the ring"
+        );
         h.click((10., 100.));
         assert!(ring(&h).is_empty());
         h.key(Key::Named(NamedKey::Enter), None);
-        assert_eq!(h.state().clicks.len(), 2, "the blank area is no button, and Enter after the blur clicks nothing");
+        assert_eq!(
+            h.state().clicks.len(),
+            2,
+            "the blank area is no button, and Enter after the blur clicks nothing"
+        );
     }
 
     #[test]
     fn a_disabled_button_is_skipped_by_tab_and_ignores_the_mouse() {
-        let mut h = TestHost::new(Buttons { off: true, ..Default::default() }, (200., 200.));
+        let mut h = TestHost::new(
+            Buttons {
+                off: true,
+                ..Default::default()
+            },
+            (200., 200.),
+        );
         h.mouse_move((10., 40.));
         assert_eq!(shade(&h, 1), 0x10, "no hover");
         h.click((10., 40.));
@@ -1278,7 +1676,7 @@ mod state_tests {
 #[cfg(test)]
 mod focus_click_tests {
     use super::*;
-    use crate::{div, text, text_input, Cx, Element, InputStyle, TextInput};
+    use crate::{Cx, Element, InputStyle, TextInput, div, text, text_input};
 
     struct Form {
         field: TextInput,
@@ -1288,9 +1686,22 @@ mod focus_click_tests {
     impl View for Form {
         fn view(&self, cx: &mut Cx) -> Element<Self> {
             let style = InputStyle::new(14.);
-            div().col().gap(10.)
-                .child(div().w(200.).h(30.).child(text_input(&self.field, &style, cx, |s: &mut Form| &mut s.field)))
-                .child(div().w(100.).h(40.).on_click(|s: &mut Form, _| s.clicks += 1).child(text("go")))
+            div()
+                .col()
+                .gap(10.)
+                .child(div().w(200.).h(30.).child(text_input(
+                    &self.field,
+                    &style,
+                    cx,
+                    |s: &mut Form| &mut s.field,
+                )))
+                .child(
+                    div()
+                        .w(100.)
+                        .h(40.)
+                        .on_click(|s: &mut Form, _| s.clicks += 1)
+                        .child(text("go")),
+                )
         }
     }
 
@@ -1301,6 +1712,10 @@ mod focus_click_tests {
         let mut host = TestHost::new(Form { field, clicks: 0 }, (400., 200.));
         host.frame();
         host.click_text("go");
-        assert_eq!(host.state().clicks, 1, "pressing elsewhere blurs the field, which must not cancel the click");
+        assert_eq!(
+            host.state().clicks,
+            1,
+            "pressing elsewhere blurs the field, which must not cancel the click"
+        );
     }
 }
