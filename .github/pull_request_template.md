@@ -1,6 +1,25 @@
-## What / why
+<!-- Open PRs against `dev`. See CONTRIBUTING.md for the branch flow. -->
+
+## Summary
+<!-- What does this change, and why? -->
+
+## Related issues
+<!-- e.g. Closes #123 -->
+
+## Type of change
+- [ ] Bug fix
+- [ ] New feature or API
+- [ ] Breaking change (public API or behavior)
+- [ ] Refactor / performance
+- [ ] Docs, tests, CI or tooling
+
+## How was this tested?
+<!-- Headless `testing` tests, an example under `examples/`, or manual steps. For visual changes, attach a screenshot. -->
 
 ## Checklist
-- [ ] `cargo test --lib --examples --all-features` passes
+- [ ] `cargo fmt --check` passes
 - [ ] `cargo clippy --all-targets --all-features` adds no new warnings
-- [ ] New behavior has a test (see `src/testing.rs` for the headless harness)
+- [ ] `cargo test --lib --examples --all-features` passes
+- [ ] New behavior has a test (see `src/testing.rs`)
+- [ ] Public items have rustdoc, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features` passes
+- [ ] `CHANGELOG.md` is updated for user-facing changes
