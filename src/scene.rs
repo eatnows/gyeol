@@ -734,7 +734,7 @@ pub enum Item {
     Quad(Quad),
     Text(Text),
     Path(Path),
-    /// A vector icon tinted with one color; see [`crate::icon`].
+    /// A vector icon tinted with one color; see [`crate::icon()`].
     Icon(crate::icon::Icon),
     /// A pixel image the app owns; see [`crate::image`].
     Image(crate::image::ImageDraw),
