@@ -131,6 +131,7 @@ pub(crate) struct Node<S> {
     /// How this element and its ancestors turn it, from layout space to the screen.
     transform: Transform,
     text: Option<(String, TextStyle, Color)>,
+    tooltip: Option<String>,
     text_wrap: bool,
     paths: Vec<Path>,
     /// A vector icon and the tint it inherited.
@@ -759,6 +760,35 @@ pub(crate) fn layout_and_paint_at<S>(
     while let Some((_, thumb)) = thumbs.pop() {
         scene.push_quad(thumb);
     }
+    // The deepest hovered label wins. Paint it last without adding a hit-testable node.
+    if let Some(node) = hovered
+        .iter()
+        .map(|&i| &laid.nodes[i])
+        .find(|n| n.tooltip.is_some())
+    {
+        let label = node.tooltip.as_deref().expect("checked");
+        let style = TextStyle::new(12.);
+        let width = shaper.width(label, style) + 16.;
+        let height = Shaper::line_height(style.size) + 8.;
+        let (left, top) = node.transform.apply((node.bounds.x, node.bounds.y));
+        let (_, bottom) = node
+            .transform
+            .apply((node.bounds.x, node.bounds.y + node.bounds.h));
+        let x = (left + (node.bounds.w - width) / 2.).clamp(0., (size.0 - width).max(0.));
+        let y = if bottom + 6. + height <= size.1 {
+            bottom + 6.
+        } else {
+            (top - 6. - height).max(0.)
+        };
+        scene
+            .push_quad(Quad::new(Rect::new(x, y, width, height), Color::hex(0x252525)).rounded(4.));
+        scene.push_text(Text::new(
+            (x + 8., y + 4.),
+            label.to_owned(),
+            style,
+            Color::hex(0xffffff),
+        ));
+    }
     (laid, scene, animating)
 }
 
@@ -773,6 +803,7 @@ fn build<S>(
         id,
         style,
         kind,
+        tooltip,
         on_click,
         on_mouse_down,
         on_drag,
@@ -820,6 +851,7 @@ fn build<S>(
         focusable: style.focusable,
         transform: Transform::IDENTITY,
         text: None,
+        tooltip,
         text_wrap: false,
         paths: Vec::new(),
         icon: None,

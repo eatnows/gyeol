@@ -105,6 +105,7 @@ fn dropdown(state: &Interaction) -> Element<Interaction> {
                 .child(text(*label).text_size(13.))
         }));
     let button = div()
+        .tooltip("Choose a preset")
         .w(200.)
         .h(34.)
         .px(12.)

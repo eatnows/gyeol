@@ -992,6 +992,40 @@ mod tests {
         );
     }
 
+    struct Tooltips {
+        clicks: usize,
+    }
+
+    impl View for Tooltips {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                div().w(80.).h(30.).overflow_hidden().child(
+                    div()
+                        .w(40.)
+                        .h(30.)
+                        .tooltip("Grid")
+                        .on_click(|s: &mut Self, _| s.clicks += 1)
+                        .child(text("icon")),
+                ),
+            )
+        }
+    }
+
+    #[test]
+    fn a_tooltip_follows_hover_without_changing_layout_or_intercepting_clicks() {
+        let mut host = TestHost::new(Tooltips { clicks: 0 }, (120., 100.));
+        host.mouse_move((100., 80.));
+        assert!(!host.scene().texts().any(|t| t.content == "Grid"));
+        host.mouse_move((10., 10.));
+        let tip = host.scene().texts().find(|t| t.content == "Grid").unwrap();
+        assert!(tip.origin.1 >= 30.);
+        assert!(tip.clip.is_none());
+        host.click((10., 10.));
+        assert_eq!(host.state().clicks, 1);
+        host.mouse_move((100., 80.));
+        assert!(!host.scene().texts().any(|t| t.content == "Grid"));
+    }
+
     struct Divider;
 
     impl View for Divider {
