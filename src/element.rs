@@ -368,6 +368,7 @@ pub struct Element<S> {
     pub(crate) id: Option<ElementId>,
     pub(crate) style: Style,
     pub(crate) kind: Kind<S>,
+    pub(crate) tooltip: Option<String>,
     pub(crate) on_click: Option<Handler<S>>,
     pub(crate) on_mouse_down: Option<MouseHandler<S>>,
     pub(crate) on_drag: Option<MouseHandler<S>>,
@@ -380,6 +381,7 @@ pub fn div<S>() -> Element<S> {
     Element {
         id: None,
         style: Style::default(),
+        tooltip: None,
         kind: Kind::Div(Vec::new()),
         on_click: None,
         on_mouse_down: None,
@@ -394,6 +396,7 @@ pub fn text<S>(content: impl Into<String>) -> Element<S> {
     Element {
         id: None,
         style: Style::default(),
+        tooltip: None,
         kind: Kind::Text(content.into()),
         on_click: None,
         on_mouse_down: None,
@@ -411,6 +414,7 @@ pub fn paths<S>(items: Vec<Path>) -> Element<S> {
     Element {
         id: None,
         style: Style::default(),
+        tooltip: None,
         kind: Kind::Paths(items),
         on_click: None,
         on_mouse_down: None,
@@ -441,6 +445,7 @@ pub fn icon_from<S>(data: std::sync::Arc<IconData>) -> Element<S> {
     Element {
         id: None,
         style,
+        tooltip: None,
         kind: Kind::Icon(data),
         on_click: None,
         on_mouse_down: None,
@@ -469,6 +474,7 @@ pub fn image_surface<S>(
     Element {
         id: None,
         style,
+        tooltip: None,
         kind: Kind::Image(buffer.clone(), view),
         on_click: None,
         on_mouse_down: None,
@@ -479,6 +485,19 @@ pub fn image_surface<S>(
 }
 
 impl<S> Element<S> {
+    /// Shows a short label near this element while the pointer hovers over it or its descendants.
+    /// The label floats above other content, ignores ancestor clipping, and does not receive input.
+    /// It appears below the element when there is room, otherwise above it.
+    ///
+    /// ```
+    /// # use gyeol::{div, Element};
+    /// let button: Element<()> = div().size(32.).tooltip("Grid");
+    /// ```
+    pub fn tooltip(mut self, label: impl Into<String>) -> Self {
+        self.tooltip = Some(label.into());
+        self
+    }
+
     /// Names this element so state kept for it (its scroll position) survives from frame to frame.
     /// Ids must be unique among the elements that need one.
     pub fn id(mut self, id: impl Hash) -> Self {
