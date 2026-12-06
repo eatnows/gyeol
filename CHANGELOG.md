@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/eatnows/gyeol/compare/v0.1.1...v0.2.0) (2026-12-06)
+
+
+### Features
+
+* add hover tooltips ([527ca88](https://github.com/eatnows/gyeol/commit/527ca88cdecd5c788fae567305584e25301a0867))
+
 ## [0.1.1](https://github.com/eatnows/gyeol/compare/v0.1.0...v0.1.1) (2026-12-05)
 
 
