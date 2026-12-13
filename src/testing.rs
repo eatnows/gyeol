@@ -556,7 +556,7 @@ mod tests {
             Span::new("가나다 plain "),
             Span::new("link").underline().id(7),
             Span::new(" and 한글 "),
-            Span::new("second link").id(8),
+            Span::new("second link goes on and on").id(8),
         ]
     }
 
@@ -628,13 +628,28 @@ mod tests {
         );
     }
 
+    /// Rich text with links and no handler around it that would make the pointer a hand by itself.
+    struct Bare;
+
+    impl View for Bare {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                crate::rich_text(link_spans())
+                    .text_size(16.)
+                    .on_span_click(|_: &mut Bare, _, _| {}),
+            )
+        }
+    }
+
     #[test]
     fn the_pointer_is_a_hand_over_a_link_only() {
-        let mut host = links(false);
+        let mut host = TestHost::new(Bare, (400., 300.));
         host.mouse_move(span_center(0, 0, None));
         assert_eq!(host.cursor(), Cursor::Default);
         host.mouse_move(span_center(1, 0, None));
         assert_eq!(host.cursor(), Cursor::Pointer);
+        host.mouse_move(span_center(2, 0, None));
+        assert_eq!(host.cursor(), Cursor::Default, "and back to normal past it");
     }
 
     #[test]
@@ -1061,16 +1076,11 @@ mod tests {
         }
 
         fn event(&mut self, event: &Event, cx: &mut Cx) {
-            if let Event::KeyDown {
-                key: Key::Char(c), ..
-            } = event
-            {
-                if c == "a" {
-                    let at_end = cx.is_scrolled_to_end("log");
-                    self.lines += 1;
-                    if self.stick && at_end {
-                        cx.scroll_to_end("log");
-                    }
+            if matches!(event, Event::KeyDown { key: Key::Char(c), .. } if c == "a") {
+                let at_end = cx.is_scrolled_to_end("log");
+                self.lines += 1;
+                if self.stick && at_end {
+                    cx.scroll_to_end("log");
                 }
             }
         }
