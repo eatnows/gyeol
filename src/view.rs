@@ -97,6 +97,7 @@ impl<S: View> Host<S> {
                     ScrollInfo {
                         offset: self.scroll.get(&id).copied().unwrap_or_default(),
                         viewport: (viewport.w, viewport.h),
+                        max: laid.scroll_limits(id).map_or((0., 0.), |(_, max)| max),
                         origin: (viewport.x, viewport.y),
                     },
                 )

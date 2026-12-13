@@ -1043,6 +1043,90 @@ mod tests {
         );
     }
 
+    /// A log that pins itself to the bottom: "a" appends a line, "j" scrolls the log up a little.
+    struct Log {
+        lines: usize,
+        stick: bool,
+    }
+
+    impl View for Log {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                div()
+                    .id("log")
+                    .h(100.)
+                    .overflow_y_scroll()
+                    .children((0..self.lines).map(|_| div().h(20.))),
+            )
+        }
+
+        fn event(&mut self, event: &Event, cx: &mut Cx) {
+            if let Event::KeyDown {
+                key: Key::Char(c), ..
+            } = event
+            {
+                if c == "a" {
+                    let at_end = cx.is_scrolled_to_end("log");
+                    self.lines += 1;
+                    if self.stick && at_end {
+                        cx.scroll_to_end("log");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_log_can_follow_its_end_until_the_reader_scrolls_away() {
+        let mut host = TestHost::new(
+            Log {
+                lines: 3,
+                stick: true,
+            },
+            (200., 300.),
+        );
+        let add = |host: &mut TestHost<Log>| {
+            host.key(Key::Char("a".into()), Some("a"));
+        };
+        assert_eq!(host.scroll_offset("log").1, 0., "nothing to scroll yet");
+        for _ in 0..4 {
+            add(&mut host);
+        }
+        // 7 lines of 20px in a 100px log: 40px of overflow, and the newest line is in view.
+        assert_eq!(host.scroll_offset("log").1, 40.);
+        add(&mut host);
+        assert_eq!(host.scroll_offset("log").1, 60., "follows each new line");
+
+        host.scroll((10., 10.), ScrollDelta::Pixels(0., 30.));
+        let away = host.scroll_offset("log").1;
+        assert!(away < 60., "the reader scrolled up to {away}");
+        add(&mut host);
+        assert_eq!(host.scroll_offset("log").1, away, "not yanked back down");
+
+        host.scroll((10., 10.), ScrollDelta::Pixels(0., -500.));
+        add(&mut host);
+        assert_eq!(
+            host.scroll_offset("log").1,
+            100.,
+            "scrolled to the end again: follows again"
+        );
+    }
+
+    #[test]
+    fn without_scroll_to_end_a_log_stays_where_it_was() {
+        let mut host = TestHost::new(
+            Log {
+                lines: 3,
+                stick: false,
+            },
+            (200., 300.),
+        );
+        for _ in 0..6 {
+            host.key(Key::Char("a".into()), Some("a"));
+        }
+        assert_eq!(host.scroll_offset("log").1, 0.);
+    }
+
     struct Slider {
         events: Vec<(&'static str, crate::element::MouseEvent)>,
     }
