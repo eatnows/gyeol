@@ -44,6 +44,8 @@ pub trait Platform {
     }
     /// Switches the window between its normal size and the size that fits the screen (macOS "zoom").
     fn toggle_maximized(&self) {}
+    /// Hands the pressed mouse button to the window system to move the window with the pointer.
+    fn start_window_drag(&self) {}
     /// Shows a modal dialog for a file or a folder; `None` when cancelled or not implemented.
     fn pick_path(&self, _filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
         None
@@ -120,6 +122,11 @@ impl Platform for WindowPlatform<'_> {
 
     fn toggle_maximized(&self) {
         self.0.set_maximized(!self.0.is_maximized());
+    }
+
+    fn start_window_drag(&self) {
+        // Fails when no button is down (or the platform cannot); there is nothing to move then.
+        let _ = self.0.drag_window();
     }
 
     fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
@@ -338,6 +345,14 @@ impl<'a> Cx<'a> {
     /// afterwards, which the app sees as the usual size change.
     pub fn toggle_maximized(&self) {
         self.platform.toggle_maximized();
+    }
+
+    /// Starts moving the window with the pointer, as dragging its title bar does, until the button is
+    /// released. For a window whose title bar the app draws itself (a transparent title bar): call it
+    /// from the `on_mouse_down` handler of the drag area, ideally not for the second press of a
+    /// double click, which is [`Cx::toggle_maximized`]'s. Does nothing when no mouse button is down.
+    pub fn start_window_drag(&self) {
+        self.platform.start_window_drag();
     }
 
     /// Like [`Cx::pick_file`], but the user may choose a file matching `filters` **or a folder**

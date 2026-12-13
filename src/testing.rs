@@ -27,6 +27,7 @@ struct Recorder {
     next_pick: RefCell<Option<PathBuf>>,
     picks: RefCell<Vec<String>>,
     maximize_toggles: Cell<u32>,
+    window_drags: Cell<u32>,
     clipboard: RefCell<Option<String>>,
 }
 
@@ -68,6 +69,10 @@ impl Platform for Recorder {
 
     fn toggle_maximized(&self) {
         self.maximize_toggles.set(self.maximize_toggles.get() + 1);
+    }
+
+    fn start_window_drag(&self) {
+        self.window_drags.set(self.window_drags.get() + 1);
     }
 
     fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
@@ -238,6 +243,11 @@ impl<S: View> TestHost<S> {
     /// How many times the app asked to toggle the window's maximized state (`Cx::toggle_maximized`).
     pub fn maximize_toggles(&self) -> u32 {
         self.platform.maximize_toggles.get()
+    }
+
+    /// How many times the app asked the window system to start moving the window (`Cx::start_window_drag`).
+    pub fn window_drags(&self) -> u32 {
+        self.platform.window_drags.get()
     }
 
     /// The dialogs the app opened so far, as `"open Images:png,jpg"`, `"path ..."`, `"folder"` / `"save name.png Images:png"`.
@@ -1656,6 +1666,8 @@ mod maximize_tests {
                     .on_mouse_down(|_: &mut TitleBar, cx, e| {
                         if e.click_count == 2 {
                             cx.toggle_maximized();
+                        } else {
+                            cx.start_window_drag();
                         }
                     }),
             )
@@ -1668,6 +1680,18 @@ mod maximize_tests {
         h.mouse_down_n((10., 10.), 1);
         assert_eq!(h.maximize_toggles(), 0);
         h.mouse_down_n((10., 10.), 2);
+        assert_eq!(h.maximize_toggles(), 1);
+    }
+
+    #[test]
+    fn pressing_the_drag_area_starts_a_window_drag() {
+        let mut h = TestHost::new(TitleBar, (200., 100.));
+        h.mouse_down((150., 80.));
+        assert_eq!(h.window_drags(), 0, "outside the bar");
+        h.mouse_down((10., 10.));
+        assert_eq!(h.window_drags(), 1);
+        h.mouse_down_n((10., 10.), 2);
+        assert_eq!(h.window_drags(), 1, "the double click zooms instead");
         assert_eq!(h.maximize_toggles(), 1);
     }
 }
