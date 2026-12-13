@@ -515,6 +515,14 @@ impl TextInput {
                 "v" => self.paste(cx),
                 _ => {}
             },
+            // Emacs-style line start and end, as in every macOS text field. (Elsewhere Ctrl is the
+            // shortcut modifier, so Ctrl+A is select all above.)
+            Key::Char(c) if mods.ctrl && !mods.command() && c.eq_ignore_ascii_case("a") => {
+                self.move_home(shift)
+            }
+            Key::Char(c) if mods.ctrl && !mods.command() && c.eq_ignore_ascii_case("e") => {
+                self.move_end(shift)
+            }
             _ if mods.command() => {}
             _ => {
                 if let Some(t) = text {
@@ -1177,6 +1185,37 @@ mod tests {
         h.set_modifiers(word());
         h.key(Key::Named(NamedKey::Backspace), None);
         assert_eq!(h.state().name.text(), "");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn control_a_and_e_move_to_the_start_and_end_of_the_line() {
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let mut h = host();
+        h.click(NAME_AT);
+        type_str(&mut h, "one two");
+        h.set_modifiers(ctrl);
+        // The control characters the system sends along are not typed.
+        h.key(Key::Char("a".into()), Some("\u{1}"));
+        assert_eq!(
+            (h.state().name.text(), h.state().name.caret()),
+            ("one two", 0)
+        );
+        h.key(Key::Char("e".into()), Some("\u{5}"));
+        assert_eq!(h.state().name.caret(), 7);
+        h.set_modifiers(Modifiers {
+            shift: true,
+            ..ctrl
+        });
+        h.key(Key::Char("a".into()), Some("\u{1}"));
+        assert_eq!(
+            h.state().name.selected_text(),
+            "one two",
+            "Shift extends the selection"
+        );
     }
 
     #[test]
