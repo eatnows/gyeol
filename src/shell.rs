@@ -288,6 +288,24 @@ impl<'a> Cx<'a> {
             .map(|i| Rect::new(i.origin.0, i.origin.1, i.viewport.0, i.viewport.1))
     }
 
+    /// Whether the scroll container `id` is scrolled all the way down (or has nothing to scroll), as
+    /// of the latest frame. Ask before adding content to a log, then call [`Cx::scroll_to_end`] if it
+    /// was, to keep the newest line in view while leaving a reader who scrolled up alone. Unknown
+    /// containers count as at the end.
+    pub fn is_scrolled_to_end(&self, id: impl std::hash::Hash) -> bool {
+        self.scroll_info
+            .get(&crate::element::ElementId::new(id))
+            .is_none_or(|i| i.offset.1 >= i.max.1 - 0.5)
+    }
+
+    /// Scrolls the container `id` down to the end of its content, however far that is after the
+    /// content changed this event; the horizontal position stays. Takes effect for the next frame.
+    pub fn scroll_to_end(&mut self, id: impl std::hash::Hash) {
+        // A region far below any content: layout clamps the offset to the real end.
+        let x = self.scroll_offset(&id).0;
+        self.scroll_to_reveal(id, Rect::new(x, f32::MAX / 4., 0., 0.));
+    }
+
     /// Scrolls the container `id` just enough that `region` (in the container's unscrolled content
     /// coordinates) is visible. Takes effect for the next frame.
     pub fn scroll_to_reveal(&mut self, id: impl std::hash::Hash, region: Rect) {
