@@ -5,6 +5,8 @@ use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap,
 };
 
+use crate::{rich::Span, scene::Rect};
+
 /// How a run of text looks: size plus optional family, weight and slant.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -58,8 +60,49 @@ impl From<f32> for TextStyle {
     }
 }
 
-/// Text, style and the wrap width's bits (none: one line).
-type ShapedKey = (String, (u32, Option<&'static str>, u16, bool), Option<u32>);
+type FontKey = (Option<&'static str>, u16, bool);
+
+/// Text, style, the wrap width's bits (none: one line) and each span's length and font (none: plain text).
+type ShapedKey = (
+    String,
+    (u32, Option<&'static str>, u16, bool),
+    Option<u32>,
+    Vec<(usize, FontKey)>,
+);
+
+/// Where one span sits on one line of laid-out text, relative to the text's top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpanRun {
+    /// Index into the spans the text was laid out from.
+    pub span: usize,
+    /// The line's full height, as wide as the span's glyphs on that line.
+    pub rect: Rect,
+    /// Distance from the text's top to this line's baseline.
+    pub baseline: f32,
+}
+
+/// The font a span ends up with: its own choices over the element's.
+fn span_font(span: &Span, style: TextStyle) -> FontKey {
+    (
+        span.family.or(style.family),
+        span.weight.unwrap_or(style.weight),
+        style.italic || span.italic,
+    )
+}
+
+fn attrs((family, weight, italic): FontKey) -> Attrs<'static> {
+    let mut attrs = Attrs::new();
+    if let Some(name) = family {
+        attrs = attrs.family(Family::Name(name));
+    }
+    if weight != 400 {
+        attrs = attrs.weight(Weight(weight));
+    }
+    if italic {
+        attrs = attrs.style(FontStyle::Italic);
+    }
+    attrs
+}
 
 /// Shapes text with system fonts (with per-script fallback) and answers measuring questions.
 ///
@@ -108,8 +151,69 @@ impl Shaper {
         style: impl Into<TextStyle>,
         max_width: f32,
     ) -> (f32, f32) {
-        let style = style.into();
-        let (buffer, _) = self.buffer_and_fonts_wrapped(text, style, Some(max_width));
+        self.measure_wrapped(text, &[], style.into(), max_width)
+    }
+
+    /// The width of `text` laid out on one line.
+    pub fn width(&mut self, text: &str, style: impl Into<TextStyle>) -> f32 {
+        self.measure_width(text, &[], style.into())
+    }
+
+    /// Like [`Shaper::wrapped_size`], for the spans of a [`rich_text`](crate::rich_text).
+    pub fn rich_wrapped_size(
+        &mut self,
+        spans: &[Span],
+        style: impl Into<TextStyle>,
+        max_width: f32,
+    ) -> (f32, f32) {
+        self.measure_wrapped(&crate::rich::concat(spans), spans, style.into(), max_width)
+    }
+
+    /// Like [`Shaper::width`], for the spans of a [`rich_text`](crate::rich_text).
+    pub fn rich_width(&mut self, spans: &[Span], style: impl Into<TextStyle>) -> f32 {
+        self.measure_width(&crate::rich::concat(spans), spans, style.into())
+    }
+
+    /// Where each span lands, line by line, when `spans` are laid out wrapped at `wrap` (none: on one
+    /// line). A span that wraps has one run per line; spans without glyphs have none.
+    pub fn span_runs(
+        &mut self,
+        spans: &[Span],
+        style: impl Into<TextStyle>,
+        wrap: Option<f32>,
+    ) -> Vec<SpanRun> {
+        let (buffer, _) =
+            self.buffer_and_fonts_wrapped(&crate::rich::concat(spans), spans, style.into(), wrap);
+        let mut runs: Vec<SpanRun> = Vec::new();
+        for run in buffer.layout_runs() {
+            let line_start = runs.len();
+            for glyph in run.glyphs {
+                let right = glyph.x + glyph.w;
+                if runs.len() > line_start && runs[runs.len() - 1].span == glyph.metadata {
+                    let last = runs.last_mut().expect("checked above");
+                    let end = (last.rect.x + last.rect.w).max(right);
+                    last.rect.x = last.rect.x.min(glyph.x);
+                    last.rect.w = end - last.rect.x;
+                } else {
+                    runs.push(SpanRun {
+                        span: glyph.metadata,
+                        rect: Rect::new(glyph.x, run.line_top, right - glyph.x, run.line_height),
+                        baseline: run.line_y,
+                    });
+                }
+            }
+        }
+        runs
+    }
+
+    fn measure_wrapped(
+        &mut self,
+        text: &str,
+        spans: &[Span],
+        style: TextStyle,
+        max_width: f32,
+    ) -> (f32, f32) {
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, Some(max_width));
         let (mut width, mut lines) = (0f32, 0usize);
         for run in buffer.layout_runs() {
             width = width.max(run.line_w);
@@ -118,9 +222,8 @@ impl Shaper {
         (width, lines.max(1) as f32 * Self::line_height(style.size))
     }
 
-    /// The width of `text` laid out on one line.
-    pub fn width(&mut self, text: &str, style: impl Into<TextStyle>) -> f32 {
-        let (buffer, _) = self.buffer_and_fonts(text, style.into());
+    fn measure_width(&mut self, text: &str, spans: &[Span], style: TextStyle) -> f32 {
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, None);
         buffer.layout_runs().next().map_or(0., |run| run.line_w)
     }
 
@@ -172,20 +275,30 @@ impl Shaper {
         text: &str,
         style: TextStyle,
     ) -> (&Buffer, &mut FontSystem) {
-        self.buffer_and_fonts_wrapped(text, style, None)
+        self.buffer_and_fonts_wrapped(text, &[], style, None)
     }
 
-    /// Like [`Shaper::buffer_and_fonts`], wrapped at `wrap` logical pixels when given.
+    /// Like [`Shaper::buffer_and_fonts`], wrapped at `wrap` logical pixels when given. With `spans`
+    /// (whose text is `text`), each glyph's `metadata` is the index of the span it came from.
     pub(crate) fn buffer_and_fonts_wrapped(
         &mut self,
         text: &str,
+        spans: &[Span],
         style: TextStyle,
         wrap: Option<f32>,
     ) -> (&Buffer, &mut FontSystem) {
         let frame = self.frame;
         let entry = self
             .shaped
-            .entry((text.to_string(), style.key(), wrap.map(f32::to_bits)))
+            .entry((
+                text.to_string(),
+                style.key(),
+                wrap.map(f32::to_bits),
+                spans
+                    .iter()
+                    .map(|s| (s.text.len(), span_font(s, style)))
+                    .collect(),
+            ))
             .or_insert_with(|| {
                 let size = style.size;
                 let mut buffer = Buffer::new(
@@ -198,17 +311,22 @@ impl Shaper {
                     Wrap::None
                 });
                 buffer.set_size(wrap, None);
-                let mut attrs = Attrs::new();
-                if let Some(name) = style.family {
-                    attrs = attrs.family(Family::Name(name));
+                let base = attrs((style.family, style.weight, style.italic));
+                if spans.is_empty() {
+                    buffer.set_text(text, &base, Shaping::Advanced, None);
+                } else {
+                    buffer.set_rich_text(
+                        spans.iter().enumerate().map(|(i, span)| {
+                            (
+                                span.text.as_str(),
+                                attrs(span_font(span, style)).metadata(i),
+                            )
+                        }),
+                        &base,
+                        Shaping::Advanced,
+                        None,
+                    );
                 }
-                if style.weight != 400 {
-                    attrs = attrs.weight(Weight(style.weight));
-                }
-                if style.italic {
-                    attrs = attrs.style(FontStyle::Italic);
-                }
-                buffer.set_text(text, &attrs, Shaping::Advanced, None);
                 buffer.shape_until_scroll(&mut self.font_system, false);
                 (buffer, frame)
             });
@@ -297,5 +415,80 @@ mod tests {
             shaper.width("WWWWWW", 16.),
             "the default family is proportional"
         );
+    }
+
+    fn sample() -> Vec<Span> {
+        vec![
+            Span::new("한글 "),
+            Span::new("bold").bold(),
+            Span::new(" 😀 end"),
+        ]
+    }
+
+    #[test]
+    fn plain_spans_measure_like_the_same_plain_text() {
+        let mut shaper = Shaper::new();
+        let spans = [Span::new("Hello "), Span::new("한글 world")];
+        assert_eq!(
+            shaper.rich_width(&spans, 16.),
+            shaper.width("Hello 한글 world", 16.)
+        );
+        assert_eq!(
+            shaper.rich_wrapped_size(&spans, 16., 60.),
+            shaper.wrapped_size("Hello 한글 world", 16., 60.),
+            "wrapping ignores where one span ends and the next begins"
+        );
+    }
+
+    #[test]
+    fn a_bold_span_widens_the_text_and_spans_tile_the_line() {
+        let mut shaper = Shaper::new();
+        let spans = sample();
+        let plain: Vec<Span> = spans.iter().map(|s| Span::new(s.text.clone())).collect();
+        let width = shaper.rich_width(&spans, 16.);
+        assert!(width > shaper.rich_width(&plain, 16.), "bold is wider");
+        let runs = shaper.span_runs(&spans, 16., None);
+        assert_eq!(
+            runs.iter().map(|r| r.span).collect::<Vec<_>>(),
+            [0, 1, 2],
+            "Korean, bold and emoji spans each get a run"
+        );
+        for pair in runs.windows(2) {
+            let end = pair[0].rect.x + pair[0].rect.w;
+            assert!((end - pair[1].rect.x).abs() < 0.5, "no gap or overlap");
+        }
+        let last = runs.last().unwrap().rect;
+        assert!((last.x + last.w - width).abs() < 0.5);
+        assert!(runs.iter().all(|r| r.rect.w > 0. && r.rect.h == 22.));
+    }
+
+    #[test]
+    fn a_wrapped_span_has_a_run_on_each_line() {
+        let mut shaper = Shaper::new();
+        let spans = [
+            Span::new("가나다라마바사아자차카타파하 "),
+            Span::new("end").bold(),
+        ];
+        let (_, height) = shaper.rich_wrapped_size(&spans, 16., 60.);
+        let runs = shaper.span_runs(&spans, 16., Some(60.));
+        let first: Vec<&SpanRun> = runs.iter().filter(|r| r.span == 0).collect();
+        assert!(first.len() > 1, "the Korean span wraps: {runs:?}");
+        assert!(first.windows(2).all(|p| p[1].rect.y > p[0].rect.y));
+        let lines = runs
+            .iter()
+            .map(|r| r.rect.y.to_bits())
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(lines.len() as f32 * 22., height);
+    }
+
+    #[test]
+    fn a_span_font_overrides_the_elements() {
+        let mut shaper = Shaper::new();
+        let mono = [
+            Span::new("iiiiii").family("Menlo"),
+            Span::new("WWWWWW").family("Menlo"),
+        ];
+        let runs = shaper.span_runs(&mono, 16., None);
+        assert!((runs[0].rect.w - runs[1].rect.w).abs() < 0.01);
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Building a [`Scene`] needs no GPU or window, so layout and painting logic can be tested headlessly.
 
-use crate::shaper::TextStyle;
+use crate::{rich::Span, shaper::TextStyle};
 
 /// An sRGB color with straight (non-premultiplied) alpha, each channel in `0.0..=1.0`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -603,9 +603,14 @@ impl Quad {
 #[derive(Clone, Debug)]
 pub struct Text {
     pub origin: (f32, f32),
+    /// All of the text; for rich text, the spans' texts one after the other.
     pub content: String,
     pub style: TextStyle,
     pub color: Color,
+    /// Runs that differ from `style` and `color` (empty for plain text). Their texts add up to
+    /// `content`; build them with [`Text::rich`]. Only fonts and colors are drawn here; a span's
+    /// background and lines are separate quads in the scene.
+    pub spans: Vec<Span>,
     /// Only the part inside this rectangle is drawn.
     pub clip: Option<Rect>,
     /// Wraps the text into lines at most this wide; `None` draws it on one line.
@@ -626,10 +631,23 @@ impl Text {
             content: content.into(),
             style: style.into(),
             color,
+            spans: Vec::new(),
             clip: None,
             wrap_width: None,
             transform: Transform::IDENTITY,
         }
+    }
+
+    /// Text made of `spans`, each in its own weight, slant, family and color over `style` and `color`.
+    pub fn rich(
+        origin: (f32, f32),
+        spans: Vec<Span>,
+        style: impl Into<TextStyle>,
+        color: Color,
+    ) -> Text {
+        let mut text = Text::new(origin, crate::rich::concat(&spans), style, color);
+        text.spans = spans;
+        text
     }
 
     /// Wraps the text at `width` logical pixels (see [`Shaper::wrapped_size`](crate::Shaper::wrapped_size)).
