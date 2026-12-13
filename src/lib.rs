@@ -20,6 +20,7 @@ pub mod list;
 mod macos;
 pub mod pointer;
 pub mod renderer;
+pub mod rich;
 pub mod scene;
 pub mod shaper;
 pub mod shell;
@@ -32,7 +33,7 @@ pub mod view;
 pub use element::icon;
 pub use element::{
     Align, Cursor, Direction, Element, ElementId, HoverStyle, Justify, Length, MouseEvent,
-    Overflow, Style, div, icon_from, image_surface, paths, text,
+    Overflow, Style, div, icon_from, image_surface, paths, rich_text, text,
 };
 pub use error::{Error, Result};
 pub use event::{Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme};
@@ -44,11 +45,12 @@ pub use input::{InputChange, InputStyle, TextInput, cycle_focus, text_input};
 pub use list::{list_rows, uniform_list};
 pub use pointer::{PointerKind, PointerSample};
 pub use renderer::{Acquired, Renderer};
+pub use rich::Span;
 pub use scene::{
     BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, MAX_GRADIENT_LAYERS,
     MAX_GRADIENT_STOPS, MAX_SHADOWS, Path, PathCommand, Quad, RadialSize, Rect, Scene, Shadow,
     Text, Transform,
 };
-pub use shaper::{Shaper, TextStyle};
+pub use shaper::{Shaper, SpanRun, TextStyle};
 pub use shell::{App, Appearance, Cx, Material, Platform, WindowOptions, run, run_with};
 pub use view::{View, run_view, run_view_with};

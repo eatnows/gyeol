@@ -198,8 +198,12 @@ impl TextSystem {
 
         for text in texts {
             let first = out.len() as u32;
-            let (buffer, font_system) =
-                shaper.buffer_and_fonts_wrapped(&text.content, text.style, text.wrap_width);
+            let (buffer, font_system) = shaper.buffer_and_fonts_wrapped(
+                &text.content,
+                &text.spans,
+                text.style,
+                text.wrap_width,
+            );
             for run in buffer.layout_runs() {
                 // The baseline sits on a whole device pixel so glyphs stay crisp.
                 let baseline = ((text.origin.1 + run.line_y) * scale).round();
@@ -223,7 +227,12 @@ impl TextSystem {
                         size: [slot.size[0] / scale, slot.size[1] / scale],
                         uv_pos: slot.uv_pos,
                         uv_size: slot.uv_size,
-                        color: text.color.to_array(),
+                        color: text
+                            .spans
+                            .get(glyph.metadata)
+                            .and_then(|span| span.color)
+                            .unwrap_or(text.color)
+                            .to_array(),
                         transform: text.transform.to_array(),
                     });
                 }

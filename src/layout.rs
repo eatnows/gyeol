@@ -9,8 +9,9 @@ use taffy::{TaffyTree, prelude::*, tree::LayoutOutput};
 use crate::{
     element::{
         Align, Cursor, Direction, Element, ElementId, Handler, HoverStyle, Justify, Kind, Length,
-        MouseHandler, Overflow, Style,
+        MouseHandler, Overflow, SpanHandler, Style,
     },
+    rich::Span,
     scene::{
         BackdropBlur, Capped, Color, Gradient, MAX_GRADIENT_LAYERS, MAX_SHADOWS, Path, Quad, Rect,
         Scene, Shadow, Text, Transform,
@@ -42,8 +43,20 @@ pub(crate) type ScrollStore = HashMap<ElementId, (f32, f32)>;
 
 struct TextLeaf {
     content: String,
+    /// Runs of a rich text (empty for plain text); `content` is their texts joined.
+    spans: Vec<Span>,
     style: TextStyle,
     wrap: bool,
+}
+
+impl TextLeaf {
+    fn width(&self, shaper: &mut Shaper) -> f32 {
+        if self.spans.is_empty() {
+            shaper.width(&self.content, self.style)
+        } else {
+            shaper.rich_width(&self.spans, self.style)
+        }
+    }
 }
 
 /// What turns, scales and shifts an element: `[rotation in degrees, scale, translate x, translate y]`.
@@ -131,6 +144,9 @@ pub(crate) struct Node<S> {
     /// How this element and its ancestors turn it, from layout space to the screen.
     transform: Transform,
     text: Option<(String, TextStyle, Color)>,
+    /// The runs of a rich text; `text` holds their joined content.
+    spans: Vec<Span>,
+    on_span_click: Option<SpanHandler<S>>,
     tooltip: Option<String>,
     text_wrap: bool,
     paths: Vec<Path>,
@@ -232,6 +248,28 @@ impl<S> Laid<S> {
     pub fn click_target(&self, pos: (f32, f32)) -> Option<usize> {
         self.chain(self.topmost_at(pos))
             .find(|&i| self.nodes[i].on_click.is_some())
+    }
+
+    /// The span with an id under `pos` in a rich text that wants span clicks: the element's index and
+    /// the span's id.
+    pub fn span_at(&self, pos: (f32, f32), shaper: &mut Shaper) -> Option<(usize, u64)> {
+        let i = self.topmost_at(pos)?;
+        let node = &self.nodes[i];
+        node.on_span_click.as_ref()?;
+        let (_, style, _) = node.text.as_ref()?;
+        let at = node.transform.unapply(pos);
+        let local = (at.0 - node.bounds.x, at.1 - node.bounds.y);
+        let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
+        shaper
+            .span_runs(&node.spans, *style, wrap)
+            .into_iter()
+            .filter(|run| run.rect.contains(local))
+            .find_map(|run| node.spans[run.span].id)
+            .map(|id| (i, id))
+    }
+
+    pub fn on_span_click(&self, index: usize) -> Option<&SpanHandler<S>> {
+        self.nodes[index].on_span_click.as_ref()
     }
 
     pub fn handler(&self, index: usize) -> Option<&Handler<S>> {
@@ -426,17 +464,14 @@ pub(crate) fn layout_and_paint_at<S>(
                         _ => None,
                     });
                 match limit {
-                    Some(limit) => shaper.wrapped_size(&leaf.content, leaf.style, limit),
-                    None => (
-                        shaper.width(&leaf.content, leaf.style),
-                        Shaper::line_height(leaf.style.size),
-                    ),
+                    Some(limit) if leaf.spans.is_empty() => {
+                        shaper.wrapped_size(&leaf.content, leaf.style, limit)
+                    }
+                    Some(limit) => shaper.rich_wrapped_size(&leaf.spans, leaf.style, limit),
+                    None => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
                 }
             }
-            Some(leaf) => (
-                shaper.width(&leaf.content, leaf.style),
-                Shaper::line_height(leaf.style.size),
-            ),
+            Some(leaf) => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
             None => (0., 0.),
         };
         LayoutOutput::from_outer_size(taffy::Size {
@@ -691,17 +726,32 @@ pub(crate) fn layout_and_paint_at<S>(
             // Wrap at the laid-out width, plus a hair so a line measured to exactly that width is not
             // pushed over by rounding.
             let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
-            scene.push_text(
-                Text::new(
-                    (node.bounds.x, node.bounds.y),
-                    content.clone(),
-                    *size,
-                    text_color(i, *color).saturated(s).faded(fade[i]),
-                )
-                .clipped(node.clip)
-                .wrapped(wrap)
-                .transformed(node.transform),
-            );
+            let base = text_color(i, *color).saturated(s).faded(fade[i]);
+            let origin = (node.bounds.x, node.bounds.y);
+            if node.spans.is_empty() {
+                scene.push_text(
+                    Text::new(origin, content.clone(), *size, base)
+                        .clipped(node.clip)
+                        .wrapped(wrap)
+                        .transformed(node.transform),
+                );
+            } else {
+                let tint = |c: Color| c.saturated(s).faded(fade[i]);
+                let spans = node
+                    .spans
+                    .iter()
+                    .map(|span| Span {
+                        color: span.color.map(tint),
+                        background: span.background.map(tint),
+                        ..span.clone()
+                    })
+                    .collect();
+                let text = Text::rich(origin, spans, *size, base)
+                    .clipped(node.clip)
+                    .wrapped(wrap)
+                    .transformed(node.transform);
+                push_rich_text(&mut scene, shaper, text);
+            }
         }
         for path in &node.paths {
             let mut path = path
@@ -792,6 +842,49 @@ pub(crate) fn layout_and_paint_at<S>(
     (laid, scene, animating)
 }
 
+/// Adds `text` (made of spans) to `scene` with what its spans ask for around the glyphs: backgrounds
+/// beneath them, underlines and strikethroughs over them.
+fn push_rich_text(scene: &mut Scene, shaper: &mut Shaper, text: Text) {
+    let runs = shaper.span_runs(&text.spans, text.style, text.wrap_width);
+    let size = text.style.size;
+    let (clip, transform) = (text.clip, text.transform);
+    let quad =
+        |rect: Rect, color: Color| Quad::new(rect, color).clipped(clip).transformed(transform);
+    let (x, y) = text.origin;
+    for run in &runs {
+        if let Some(color) = text.spans[run.span].background {
+            // A little shorter than the line, so the chips of wrapped lines do not touch.
+            let inset = ((run.rect.h - size * 1.2) / 2.).max(0.);
+            let rect = Rect::new(
+                x + run.rect.x,
+                y + run.rect.y + inset,
+                run.rect.w,
+                run.rect.h - 2. * inset,
+            );
+            scene.push_quad(quad(rect, color));
+        }
+    }
+    let lines: Vec<(Rect, Color)> = runs
+        .iter()
+        .flat_map(|run| {
+            let span = &text.spans[run.span];
+            let color = span.color.unwrap_or(text.color);
+            let thickness = (size / 14.).max(1.);
+            let at =
+                |dy: f32| Rect::new(x + run.rect.x, y + run.baseline + dy, run.rect.w, thickness);
+            [
+                span.underline.then(|| (at(size * 0.12), color)),
+                span.strike.then(|| (at(-size * 0.3), color)),
+            ]
+        })
+        .flatten()
+        .collect();
+    scene.push_text(text);
+    for (rect, color) in lines {
+        scene.push_quad(quad(rect, color));
+    }
+}
+
 fn build<S>(
     el: Element<S>,
     parent: Option<usize>,
@@ -851,6 +944,8 @@ fn build<S>(
         focusable: style.focusable,
         transform: Transform::IDENTITY,
         text: None,
+        spans: Vec::new(),
+        on_span_click: None,
         tooltip,
         text_wrap: false,
         paths: Vec::new(),
@@ -882,6 +977,24 @@ fn build<S>(
                 taffy_style,
                 TextLeaf {
                     content,
+                    spans: Vec::new(),
+                    style: text_style,
+                    wrap: style.text_wrap,
+                },
+            )
+            .expect("leaf")
+        }
+        Kind::Rich(spans, on_span_click) => {
+            let content = crate::rich::concat(&spans);
+            nodes[index].text = Some((content.clone(), text_style, text_color));
+            nodes[index].text_wrap = style.text_wrap;
+            nodes[index].spans = spans.clone();
+            nodes[index].on_span_click = on_span_click;
+            tree.new_leaf_with_context(
+                taffy_style,
+                TextLeaf {
+                    content,
+                    spans,
                     style: text_style,
                     wrap: style.text_wrap,
                 },
@@ -1583,6 +1696,84 @@ mod tests {
             "only the bordered element paints a quad"
         );
         assert_eq!(scene.quads().next().unwrap().border_width, 2.);
+    }
+
+    #[test]
+    fn rich_text_paints_backgrounds_under_and_lines_over_the_glyphs() {
+        use crate::{element::rich_text, rich::Span, scene::Item};
+        let (chip, link, red) = (
+            Color::hex(0xeeeeee),
+            Color::hex(0x0000ff),
+            Color::hex(0xff0000),
+        );
+        let spans = vec![
+            Span::new("Run "),
+            Span::new("cargo 한글").family("Menlo").background(chip),
+            Span::new(" or ").strike(),
+            Span::new("this").color(link).underline().id(7),
+        ];
+        let mut shaper = Shaper::new();
+        let root = div()
+            .text_size(16.)
+            .text_color(red)
+            .child(rich_text(spans.clone()));
+        let (_, scene) = lay(root, &mut shaper);
+        let runs = shaper.span_runs(&spans, 16., None);
+        let [
+            Item::Quad(bg),
+            Item::Text(text),
+            Item::Quad(strike),
+            Item::Quad(underline),
+        ] = scene.items.as_slice()
+        else {
+            panic!(
+                "expected chip, text, strike, underline; got {} items",
+                scene.items.len()
+            );
+        };
+        assert_eq!(text.content, "Run cargo 한글 or this");
+        assert_eq!(text.spans.len(), 4);
+        assert_eq!(text.color, red);
+        assert_eq!(bg.background, chip);
+        assert!(
+            (bg.bounds.x - runs[1].rect.x).abs() < 0.01
+                && (bg.bounds.w - runs[1].rect.w).abs() < 0.01
+        );
+        assert!(bg.bounds.h <= Shaper::line_height(16.));
+        assert_eq!(strike.background, red, "a line takes the text color");
+        assert!((strike.bounds.x - runs[2].rect.x).abs() < 0.01);
+        assert_eq!(underline.background, link, "or the span's own");
+        assert!((underline.bounds.x - runs[3].rect.x).abs() < 0.01);
+        assert!(
+            strike.bounds.y < underline.bounds.y,
+            "a strikethrough runs through the letters, an underline sits below them"
+        );
+    }
+
+    #[test]
+    fn rich_text_wraps_and_measures_like_text() {
+        use crate::{element::rich_text, rich::Span};
+        let content = "가나다라마바사아자차카타파하 abc def";
+        let mut shaper = Shaper::new();
+        let plain = div().child(div().w(80.).child(text(content).wrap_text()));
+        let rich = div().child(
+            div().w(80.).child(
+                rich_text([
+                    Span::new("가나다라마바사아자차카타파하 "),
+                    Span::new("abc def"),
+                ])
+                .wrap_text(),
+            ),
+        );
+        let (laid, _) = lay(plain, &mut shaper);
+        let (_, _, _, plain_h) = b(&laid, 2);
+        let (laid, _) = lay(rich, &mut shaper);
+        let (_, _, _, rich_h) = b(&laid, 2);
+        assert!(
+            rich_h > Shaper::line_height(14.),
+            "it wrapped: {rich_h} {plain_h}"
+        );
+        assert_eq!(rich_h, plain_h);
     }
 
     #[test]

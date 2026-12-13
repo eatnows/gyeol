@@ -9,6 +9,7 @@ use crate::{
     event::{Modifiers, MouseButton},
     icon::IconData,
     pointer::PointerKind,
+    rich::Span,
     scene::{
         BackdropBlur, Capped, Color, Gradient, MAX_GRADIENT_LAYERS, MAX_SHADOWS, Path, Shadow,
     },
@@ -355,9 +356,13 @@ pub struct MouseEvent {
 
 pub type MouseHandler<S> = Box<dyn Fn(&mut S, &mut Cx, MouseEvent)>;
 
+/// Told the [`Span::id`] of the clicked span of a [`rich_text`].
+pub type SpanHandler<S> = Box<dyn Fn(&mut S, &mut Cx, u64)>;
+
 pub(crate) enum Kind<S> {
     Div(Vec<Element<S>>),
     Text(String),
+    Rich(Vec<Span>, Option<SpanHandler<S>>),
     Paths(Vec<Path>),
     Icon(std::sync::Arc<IconData>),
     Image(crate::image::ImageBuffer, crate::image::ImageView),
@@ -403,6 +408,16 @@ pub fn text<S>(content: impl Into<String>) -> Element<S> {
         on_drag: None,
         on_mouse_up: None,
         on_mouse_down_outside: None,
+    }
+}
+
+/// Text whose runs differ in weight, slant, family, color and decoration, in the size and color
+/// inherited from its parents. It lays out, wraps ([`Element::wrap_text`]) and measures like one
+/// [`text`]; make runs clickable with [`Span::id`] and [`Element::on_span_click`].
+pub fn rich_text<S>(spans: impl IntoIterator<Item = Span>) -> Element<S> {
+    Element {
+        kind: Kind::Rich(spans.into_iter().collect(), None),
+        ..text("")
     }
 }
 
@@ -999,6 +1014,16 @@ impl<S> Element<S> {
     /// starts a new line. Off by default: text stays on one line. Has no effect on other elements.
     pub fn wrap_text(mut self) -> Self {
         self.style.text_wrap = true;
+        self
+    }
+
+    /// Calls `handler` with the [`Span::id`] when a click lands on a span of a [`rich_text`] that has
+    /// one (the pointer turns into a hand over it). Clicks elsewhere in the text go on to
+    /// [`Element::on_click`] and the elements around it as usual. Has no effect on other elements.
+    pub fn on_span_click(mut self, handler: impl Fn(&mut S, &mut Cx, u64) + 'static) -> Self {
+        if let Kind::Rich(_, slot) = &mut self.kind {
+            *slot = Some(Box::new(handler));
+        }
         self
     }
 

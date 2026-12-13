@@ -534,6 +534,113 @@ mod tests {
         assert_eq!(host.state().count, 1);
     }
 
+    struct Links {
+        clicked: Vec<u64>,
+        card_clicks: u32,
+        narrow: bool,
+    }
+
+    fn link_spans() -> Vec<crate::Span> {
+        use crate::Span;
+        vec![
+            Span::new("가나다 plain "),
+            Span::new("link").underline().id(7),
+            Span::new(" and 한글 "),
+            Span::new("second link").id(8),
+        ]
+    }
+
+    impl View for Links {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let rich = crate::rich_text(link_spans())
+                .text_size(16.)
+                .on_span_click(|s: &mut Links, _, id| s.clicked.push(id));
+            div().child(
+                div()
+                    .w(if self.narrow { 90. } else { 300. })
+                    .on_click(|s: &mut Links, _| s.card_clicks += 1)
+                    .child(if self.narrow { rich.wrap_text() } else { rich }),
+            )
+        }
+    }
+
+    /// The middle of the `n`th run of span `span` of [`link_spans`], as laid out at `wrap`.
+    fn span_center(span: usize, n: usize, wrap: Option<f32>) -> (f32, f32) {
+        let runs: Vec<_> = Shaper::new()
+            .span_runs(&link_spans(), 16., wrap)
+            .into_iter()
+            .filter(|r| r.span == span)
+            .collect();
+        let r = runs[n].rect;
+        (r.x + r.w / 2., r.y + r.h / 2.)
+    }
+
+    fn links(narrow: bool) -> TestHost<Links> {
+        let state = Links {
+            clicked: Vec::new(),
+            card_clicks: 0,
+            narrow,
+        };
+        TestHost::new(state, (400., 300.))
+    }
+
+    #[test]
+    fn clicking_a_span_reports_its_id_and_not_the_card_around_it() {
+        let mut host = links(false);
+        host.click(span_center(1, 0, None));
+        host.click(span_center(3, 0, None));
+        assert_eq!(host.state().clicked, [7, 8]);
+        assert_eq!(host.state().card_clicks, 0);
+        host.click(span_center(0, 0, None));
+        host.click(span_center(2, 0, None));
+        assert_eq!(
+            host.state().clicked,
+            [7, 8],
+            "spans without an id are not links"
+        );
+        assert_eq!(
+            host.state().card_clicks,
+            2,
+            "their clicks go on to the card"
+        );
+    }
+
+    #[test]
+    fn a_span_click_needs_press_and_release_on_the_same_span() {
+        let mut host = links(false);
+        host.mouse_down(span_center(1, 0, None));
+        host.mouse_up(span_center(3, 0, None));
+        assert!(host.state().clicked.is_empty());
+        assert_eq!(
+            host.state().card_clicks,
+            0,
+            "a drag between spans clicks nothing"
+        );
+    }
+
+    #[test]
+    fn the_pointer_is_a_hand_over_a_link_only() {
+        let mut host = links(false);
+        host.mouse_move(span_center(0, 0, None));
+        assert_eq!(host.cursor(), Cursor::Default);
+        host.mouse_move(span_center(1, 0, None));
+        assert_eq!(host.cursor(), Cursor::Pointer);
+    }
+
+    #[test]
+    fn a_link_that_wraps_can_be_clicked_on_either_line() {
+        let mut host = links(true);
+        let second = Shaper::new()
+            .span_runs(&link_spans(), 16., Some(90.))
+            .iter()
+            .filter(|r| r.span == 3)
+            .count();
+        assert!(second > 1, "the long link wraps at 90px");
+        host.click(span_center(3, 0, Some(90.)));
+        host.click(span_center(3, second - 1, Some(90.)));
+        assert_eq!(host.state().clicked, [8, 8]);
+    }
+
     struct ChangingButton {
         changed: bool,
         resize: bool,
