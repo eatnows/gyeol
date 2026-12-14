@@ -41,7 +41,7 @@ pub use icon::{
     FillRule, Icon, IconCommand, IconData, IconFill, IconShape, IconStroke, LineCap, LineJoin,
 };
 pub use image::{Checkerboard, ImageBuffer, ImageDraw, ImageFilter, ImageView, PixelRect};
-pub use input::{InputChange, InputStyle, TextInput, cycle_focus, text_input};
+pub use input::{EnterKey, InputChange, InputStyle, TextInput, cycle_focus, text_input};
 pub use list::{list_rows, uniform_list};
 pub use pointer::{PointerKind, PointerSample};
 pub use renderer::{Acquired, Renderer};
