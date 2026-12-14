@@ -111,11 +111,15 @@ pub enum Cursor {
     /// A circle with a slash: the action is not available (CSS `not-allowed`).
     NotAllowed,
     /// No pointer at all (CSS `cursor: none`), for a canvas that draws its own. It lasts only while the
-    /// mouse is over the element: the pointer comes back past its edge, over a child that asks for another
-    /// cursor, or when the window loses focus.
+    /// mouse is over the element: the pointer comes back past its edge, over a child that asks for
+    /// another cursor, over an [`Element::overlay`] that is not inside it, or when the window loses
+    /// focus. It is re-checked after every frame, so an element that disappears or moves away under a
+    /// still mouse gives the pointer back too.
     ///
-    /// Adding this variant, together with `#[non_exhaustive]`, breaks code that matches on `Cursor`
-    /// exhaustively.
+    /// [`Cursor::Default`] only means "no opinion", so a plain child inside keeps the pointer hidden:
+    /// give such a child (a toolbar, say) an explicit cursor such as [`Cursor::Pointer`], or put it
+    /// outside this element. After the window regains focus the pointer stays visible until the mouse
+    /// moves.
     None,
 }
 
