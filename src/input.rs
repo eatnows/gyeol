@@ -78,6 +78,7 @@ pub enum InputChange {
 /// What Enter does in a [multiline](TextInput::set_multiline) field. A single-line field always
 /// submits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EnterKey {
     /// Enter inserts a line break, and Cmd+Enter (Ctrl+Enter elsewhere) submits: a note or comment box.
     #[default]
@@ -175,7 +176,7 @@ impl TextInput {
     }
 
     /// Whether Ctrl+A and Ctrl+E move to the line start and end (see [`TextInput::set_emacs_keys`]).
-    pub fn emacs_keys(&self) -> bool {
+    pub fn is_emacs_keys(&self) -> bool {
         self.emacs_keys
     }
 
@@ -1616,6 +1617,14 @@ mod tests {
             "one two",
             "Shift extends the selection"
         );
+    }
+
+    #[test]
+    fn the_emacs_keys_are_on_until_the_app_turns_them_off() {
+        let mut input = TextInput::new();
+        assert!(input.is_emacs_keys());
+        input.set_emacs_keys(false);
+        assert!(!input.is_emacs_keys());
     }
 
     #[test]

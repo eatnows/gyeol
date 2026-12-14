@@ -61,6 +61,8 @@ From a checkout of the repository:
 cargo run --example hello        # scenes, shapes, and text
 cargo run --example settings     # flexbox layout, hover, and click handlers
 cargo run --example textinput    # text input, keyboard, and IME composition
+cargo run --example textarea     # multiline input with a chat composer
+cargo run --example rich_text    # styled, clickable text spans
 cargo run --example filelist     # virtualized list with 100,000 rows
 cargo run --example interaction  # pointer input, overlays, and visual effects
 ```

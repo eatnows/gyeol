@@ -413,7 +413,8 @@ pub fn text<S>(content: impl Into<String>) -> Element<S> {
 
 /// Text whose runs differ in weight, slant, family, color and decoration, in the size and color
 /// inherited from its parents. It lays out, wraps ([`Element::wrap_text`]) and measures like one
-/// [`text`]; make runs clickable with [`Span::id`] and [`Element::on_span_click`].
+/// [`text`]; make runs clickable with [`Span::id`] and [`Element::on_span_click`]. A span link is
+/// a left mouse click only: it takes no keyboard focus and cannot be activated from the keyboard.
 pub fn rich_text<S>(spans: impl IntoIterator<Item = Span>) -> Element<S> {
     Element {
         kind: Kind::Rich(spans.into_iter().collect(), None),
