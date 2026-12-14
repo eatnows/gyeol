@@ -240,6 +240,19 @@ impl<S: View> App for Host<S> {
         if animating {
             cx.request_redraw_after(std::time::Duration::from_millis(16));
         }
+        // A view built against the width a container had in the previous layout is out of date when this
+        // layout gave it another one (the first frame, a resize): draw once more with the new width.
+        for (id, width) in std::mem::take(&mut cx.built_widths) {
+            let now = laid.scroll_limits(id).map(|(viewport, _)| viewport.0);
+            let changed = match (now, width) {
+                (Some(now), Some(then)) => (now - then).abs() > 0.01,
+                (None, None) => false,
+                _ => true,
+            };
+            if changed {
+                cx.request_redraw_after(std::time::Duration::ZERO);
+            }
+        }
         self.laid = Some(laid);
         // Followers of an end that this layout did not contain are not waiting for anything.
         self.scroll.retain(|_, offset| offset.1.is_finite());

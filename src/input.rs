@@ -201,6 +201,7 @@ impl TextInput {
         self.enter = enter;
     }
 
+    /// What Enter does in a multiline field (see [`TextInput::set_enter_key`]).
     pub fn enter_key(&self) -> EnterKey {
         self.enter
     }
@@ -464,13 +465,20 @@ impl TextInput {
         self.move_to(self.line_end(self.caret), extend);
     }
 
-    /// Start of the line (between line breaks) holding `index`.
+    /// Start of the line (between line breaks) holding `index`. A field that is not multiline has one
+    /// line, whatever its text holds.
     fn line_start(&self, index: usize) -> usize {
+        if !self.is_multiline() {
+            return 0;
+        }
         self.text[..index].rfind('\n').map_or(0, |i| i + 1)
     }
 
     /// End of the line (before its line break) holding `index`.
     fn line_end(&self, index: usize) -> usize {
+        if !self.is_multiline() {
+            return self.text.len();
+        }
         self.text[index..]
             .find('\n')
             .map_or(self.text.len(), |i| index + i)
@@ -1040,13 +1048,14 @@ pub fn text_input<S: 'static>(
     let id = input.scroll_id();
     let multi = input.is_multiline();
     if multi {
-        // The wrap width is the one the previous layout gave the element. While it keeps changing (the
-        // first frame, a resize) another frame follows, so the overlays below catch up.
-        let before = input.wrap.get();
+        // The wrap width is the one the previous layout gave the element. If this frame's layout gives
+        // another (the first frame, a resize), the host draws one more frame so the overlays below
+        // catch up.
         input.sync_wrap(cx);
-        if input.wrap.get() != before {
-            cx.request_redraw_after(Duration::ZERO);
-        }
+        cx.built_against_width(
+            crate::element::ElementId::new(id),
+            cx.viewport(id).map(|(w, _)| w),
+        );
     }
     let shown = input.shown();
     let (caret_x, caret_y) = input.caret_point(cx.shaper);
@@ -1067,7 +1076,13 @@ pub fn text_input<S: 'static>(
     };
 
     let mut content = if let Some(lines) = &lines {
-        let height = lines.last().map_or(line_h, |l| l.top + l.height);
+        let mut height = lines.last().map_or(line_h, |l| l.top + l.height);
+        if shown.is_empty() && !style.placeholder.is_empty() {
+            // The placeholder wraps too, and is the only thing there is to make the field tall.
+            if let Some(wrap) = input.wrap.get() {
+                height = height.max(cx.shaper.wrapped_size(&style.placeholder, font, wrap).1);
+            }
+        }
         div().min_h(height)
     } else {
         div()
@@ -1105,13 +1120,16 @@ pub fn text_input<S: 'static>(
     }
     if shown.is_empty() {
         if !style.placeholder.is_empty() {
-            content = content.child(
-                text(style.placeholder.clone())
-                    .text_color(style.placeholder_color)
-                    .absolute()
-                    .left(0.)
-                    .top(0.),
-            );
+            let placeholder = text(style.placeholder.clone())
+                .text_color(style.placeholder_color)
+                .absolute()
+                .left(0.)
+                .top(0.);
+            content = content.child(if multi {
+                placeholder.right(0.).wrap_text()
+            } else {
+                placeholder
+            });
         }
     } else if multi {
         content = content.child(text(shown).wrap_text());
@@ -1840,6 +1858,9 @@ mod tests {
         struct Area {
             input: TextInput,
             max: Option<f32>,
+            /// The field is as wide as the window minus its margins, not 200 px.
+            fluid: bool,
+            placeholder: &'static str,
             submitted: u32,
             seen: Cell<Option<Rect>>,
         }
@@ -1848,12 +1869,16 @@ mod tests {
 
         impl View for Area {
             fn view(&self, cx: &mut Cx) -> Element<Area> {
-                let mut style = InputStyle::new(16.).blink(false).selection(SELECTION);
+                let mut style = InputStyle::new(16.)
+                    .blink(false)
+                    .selection(SELECTION)
+                    .placeholder(self.placeholder);
                 if let Some(max) = self.max {
                     style = style.max_height(max);
                 }
                 self.seen.set(cx.bounds(self.input.scroll_id()));
-                div().p(20.).child(div().w(200.).child(text_input(
+                let width = if self.fluid { cx.size().0 - 40. } else { 200. };
+                div().p(20.).child(div().w(width).child(text_input(
                     &self.input,
                     &style,
                     cx,
@@ -1879,6 +1904,8 @@ mod tests {
                 Area {
                     input,
                     max,
+                    fluid: false,
+                    placeholder: "",
                     submitted: 0,
                     seen: Cell::new(None),
                 },
@@ -1930,7 +1957,11 @@ mod tests {
 
         /// The lines the field's text is laid out in at its width.
         fn lines_of(text: &str) -> Vec<VisualLine> {
-            Shaper::new().visual_lines(text, 16., Some(200.5))
+            lines_at(text, 200.)
+        }
+
+        fn lines_at(text: &str, width: f32) -> Vec<VisualLine> {
+            Shaper::new().visual_lines(text, 16., Some(width + 0.5))
         }
 
         fn selection_quads(h: &TestHost<Area>) -> Vec<Rect> {
@@ -2333,6 +2364,15 @@ mod tests {
                 at.iter().all(|&i| text.is_char_boundary(i)),
                 "no caret inside a character: {at:?}"
             );
+            // Each Up moves exactly one line up, each Down one line down.
+            let row = |i: usize| shaper::line_at(&lines, i, false);
+            for n in 0..lines.len() - 1 {
+                assert_eq!(
+                    row(at[n]),
+                    lines.len() - 1 - n,
+                    "up {n} from the end: {at:?}"
+                );
+            }
             assert_eq!(
                 at[lines.len()],
                 0,
@@ -2348,15 +2388,110 @@ mod tests {
         }
 
         #[test]
-        fn a_multiline_field_asks_for_another_frame_until_it_knows_its_width() {
-            let mut h = new_area("", None);
-            h.frame();
-            assert!(
-                h.next_wake().is_some(),
-                "the first frame has no width to wrap at"
-            );
+        fn the_first_frame_asks_for_another_one_because_it_did_not_know_the_width() {
+            // `TestHost::new` paints the first frame.
+            let mut h = new_area(KOREAN, None);
+            assert!(h.next_wake().is_some(), "the width is only known after it");
             h.advance(Duration::from_millis(1));
             assert!(h.next_wake().is_none(), "settled once the width is known");
+            assert_eq!(field_height(&h), 66., "three lines");
+        }
+
+        #[test]
+        fn a_resize_redraws_until_the_text_is_laid_out_at_the_new_width() {
+            let mut h = new_area(KOREAN, None);
+            h.state_mut().fluid = true;
+            h.advance(Duration::from_millis(1));
+            h.frame();
+            h.advance(Duration::from_millis(1));
+            h.click((30., 30.));
+            h.state_mut().input.move_to(KOREAN.len(), false);
+            h.frame();
+            h.advance(Duration::from_millis(1));
+            assert!(h.next_wake().is_none());
+            let wide = lines_at(KOREAN, 260.);
+            assert_eq!(field_height(&h), 22. * wide.len() as f32);
+
+            h.resize((160., 400.));
+            assert!(
+                h.next_wake().is_some(),
+                "the frame that learned the new width asks for one more"
+            );
+            h.advance(Duration::from_millis(1));
+            assert!(h.next_wake().is_none(), "and then settles");
+            let narrow = lines_at(KOREAN, 120.);
+            assert!(narrow.len() > wide.len());
+            assert_eq!(field_height(&h), 22. * narrow.len() as f32);
+            let at = h.ime_cursor_area().unwrap();
+            assert_eq!(
+                at.y,
+                20. + 22. * (narrow.len() - 1) as f32,
+                "the caret is on the last of the narrower lines"
+            );
+        }
+
+        #[test]
+        fn a_masked_or_single_line_field_has_one_line_whatever_its_text_holds() {
+            let mut t = TextInput::new();
+            t.set_multiline(true);
+            t.set_text("ab\ncd");
+            t.set_masked(true);
+            t.move_home(false);
+            assert_eq!(t.caret(), 0, "the break does not stop Home");
+            t.move_end(true);
+            assert_eq!(t.selected_text(), "ab\ncd");
+            t.move_to(3, false);
+            t.delete_to_start();
+            assert_eq!(
+                t.text(),
+                "ab\ncd".replace("ab\n", ""),
+                "back to the start of the one line"
+            );
+        }
+
+        #[test]
+        fn a_long_placeholder_wraps_and_makes_the_empty_field_tall_enough() {
+            let mut h = new_area("", None);
+            h.state_mut().placeholder = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허";
+            h.advance(Duration::from_millis(1));
+            h.frame();
+            h.frame();
+            let t = h
+                .scene()
+                .texts()
+                .find(|t| t.content == h.state().placeholder)
+                .expect("the placeholder is drawn");
+            assert_eq!(t.wrap_width, Some(200.5), "wrapped at the field's width");
+            assert!(field_height(&h) >= 44., "{}", field_height(&h));
+        }
+
+        #[test]
+        fn wrapping_at_spaces_keeps_the_caret_on_the_line_it_is_drawn_on() {
+            let text = "alpha beta gamma delta epsilon zeta eta theta";
+            let mut h = area(text, None);
+            let lines = lines_of(text);
+            assert!(lines.len() >= 2, "{} lines", lines.len());
+            // The space where the line wrapped is on neither line.
+            assert!(lines[0].end < lines[1].start);
+            h.click((30., 31.));
+            press(&mut h, NamedKey::End);
+            assert_eq!(input(&h).caret(), lines[0].end);
+            assert_eq!(
+                h.ime_cursor_area().unwrap().y,
+                20.,
+                "still on the first line"
+            );
+            press(&mut h, NamedKey::ArrowRight);
+            assert_eq!(
+                input(&h).caret(),
+                lines[0].end + 1,
+                "Right steps over the wrapping space onto the next line"
+            );
+            assert_eq!(h.ime_cursor_area().unwrap().y, 42.);
+            // Clicking past the end of the first line lands before the space, on that line.
+            h.click((219., 31.));
+            assert_eq!(input(&h).caret(), lines[0].end);
+            assert_eq!(h.ime_cursor_area().unwrap().y, 20.);
         }
     }
 }
