@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/eatnows/gyeol/compare/v0.3.0...v0.4.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* `Cursor` has a new variant and is `#[non_exhaustive]`, so exhaustive `match`es on it must add a wildcard arm.
+
+### Features
+
+* add Cursor::None to hide the mouse pointer over an element ([647dfc9](https://github.com/eatnows/gyeol/commit/647dfc9239d2290e02c523b90fbe828da4c22207))
+
+
+### Bug Fixes
+
+* give the pointer back when a hidden element goes away under a still mouse ([87e999a](https://github.com/eatnows/gyeol/commit/87e999afa87b93eafbe3d0899c2f5895ce8be2fa))
+
 ## [0.3.0](https://github.com/eatnows/gyeol/compare/v0.2.0...v0.3.0) (2026-12-14)
 
 
