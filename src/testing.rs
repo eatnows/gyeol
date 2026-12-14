@@ -1666,6 +1666,72 @@ mod tests {
         assert!(!host.cursor_visible(), "hidden again by the next move");
     }
 
+    /// A 100x100 cell that hides the pointer while `canvas` is true, with a popup that can open over it.
+    struct Switch {
+        canvas: bool,
+        popup: bool,
+        shift: f32,
+    }
+
+    impl View for Switch {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let mut root = div().w(200.).h(200.);
+            if self.canvas {
+                root = root.child(div().w(100.).h(100.).left(self.shift).cursor(Cursor::None));
+            }
+            if self.popup {
+                root = root.child(div().overlay().left(0.).top(0.).w(100.).h(100.));
+            }
+            root
+        }
+    }
+
+    fn switch() -> TestHost<Switch> {
+        let mut host = TestHost::new(
+            Switch {
+                canvas: true,
+                popup: false,
+                shift: 0.,
+            },
+            (200., 200.),
+        );
+        host.mouse_move((50., 50.));
+        assert!(!host.cursor_visible());
+        host
+    }
+
+    #[test]
+    fn the_pointer_comes_back_when_the_hidden_element_goes_away_under_a_still_mouse() {
+        let mut host = switch();
+        host.state_mut().canvas = false;
+        host.frame();
+        assert!(host.cursor_visible());
+    }
+
+    #[test]
+    fn the_pointer_comes_back_when_a_popup_opens_over_the_hidden_element() {
+        let mut host = switch();
+        host.state_mut().popup = true;
+        host.frame();
+        assert!(host.cursor_visible());
+    }
+
+    #[test]
+    fn the_pointer_comes_back_when_the_hidden_element_moves_out_from_under_it() {
+        let mut host = switch();
+        host.state_mut().shift = 100.;
+        host.frame();
+        assert!(host.cursor_visible());
+    }
+
+    #[test]
+    fn a_hidden_pointer_stays_hidden_across_frames_while_the_element_is_under_it() {
+        let mut host = switch();
+        host.frame();
+        host.frame();
+        assert!(!host.cursor_visible());
+    }
+
     #[test]
     fn cursor_none_maps_to_a_window_cursor_icon_that_stays_under_the_hidden_pointer() {
         assert_eq!(

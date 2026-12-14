@@ -55,6 +55,9 @@ pub(crate) struct Host<S: View> {
     /// The last frame's layout, which mouse events are resolved against.
     laid: Option<Laid<S>>,
     mouse: (f32, f32),
+    /// Whether the last cursor sent to the window was [`Cursor::None`]. Only then is it worth looking again
+    /// after a frame: the layout may have moved the hidden element away from a mouse that did not move.
+    cursor_hidden: bool,
     scroll: ScrollStore,
     /// Containers asked for their end since the last frame was laid out.
     ended: Vec<crate::element::ElementId>,
@@ -185,6 +188,7 @@ impl<S: View> Host<S> {
             state,
             laid: None,
             mouse: (0., 0.),
+            cursor_hidden: false,
             scroll: ScrollStore::new(),
             rotations: layout::TransformStore::new(),
             press: None,
@@ -253,6 +257,15 @@ impl<S: View> App for Host<S> {
                 cx.request_redraw_after(std::time::Duration::ZERO);
             }
         }
+        // The mouse has not moved but the layout under it may have changed (a screen switch, a popup, a
+        // scroll): a pointer that was hidden must not stay hidden over something that does not hide it.
+        if self.cursor_hidden {
+            let cursor = cursor_at(&laid, self.mouse, cx.shaper);
+            if cursor != Cursor::None {
+                self.cursor_hidden = false;
+                cx.set_cursor(cursor);
+            }
+        }
         self.laid = Some(laid);
         // Followers of an end that this layout did not contain are not waiting for anything.
         self.scroll.retain(|_, offset| offset.1.is_finite());
@@ -299,14 +312,9 @@ impl<S: View> Host<S> {
         match event {
             Event::MouseMoved { pos } => {
                 self.mouse = pos;
-                let cursor = laid.cursor_at(pos);
-                let span = laid
-                    .span_at(pos, cx.shaper)
-                    .filter(|_| cursor == Cursor::Default);
-                cx.set_cursor(match span {
-                    Some((element, span, _)) => laid.span_cursor(element, span),
-                    None => cursor,
-                });
+                let cursor = cursor_at(laid, pos, cx.shaper);
+                self.cursor_hidden = cursor == Cursor::None;
+                cx.set_cursor(cursor);
                 if let Some((capture, button, click_count)) = self.captured {
                     if let Some(i) = laid.resolve(capture) {
                         if let Some(handler) = laid.on_drag(i) {
@@ -415,7 +423,10 @@ impl<S: View> Host<S> {
                 }
             }
             // A hidden pointer must not outlive the focus: nothing else would show it again until the next move.
-            Event::FocusChanged(false) => cx.set_cursor(Cursor::Default),
+            Event::FocusChanged(false) => {
+                self.cursor_hidden = false;
+                cx.set_cursor(Cursor::Default);
+            }
             Event::Scroll { delta, pos } => {
                 let (dx, dy) = match delta {
                     ScrollDelta::Lines(x, y) => (x * LINE_SCROLL, y * LINE_SCROLL),
@@ -425,6 +436,18 @@ impl<S: View> Host<S> {
             }
             _ => {}
         }
+    }
+}
+
+/// The cursor at `pos`: the innermost element's, or the link's over a span that is clickable.
+fn cursor_at<S>(laid: &Laid<S>, pos: (f32, f32), shaper: &mut crate::shaper::Shaper) -> Cursor {
+    let cursor = laid.cursor_at(pos);
+    let span = laid
+        .span_at(pos, shaper)
+        .filter(|_| cursor == Cursor::Default);
+    match span {
+        Some((element, span, _)) => laid.span_cursor(element, span),
+        None => cursor,
     }
 }
 
