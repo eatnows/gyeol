@@ -1312,6 +1312,7 @@ mod tests {
     struct Opening {
         lines: usize,
         reveal: bool,
+        both: bool,
     }
 
     impl View for Opening {
@@ -1326,7 +1327,10 @@ mod tests {
         }
 
         fn tick(&mut self, _: Instant, cx: &mut Cx) {
-            if self.reveal {
+            if self.both {
+                cx.scroll_to_end("log");
+                cx.scroll_to_reveal("log", crate::scene::Rect::new(0., 100., 10., 20.));
+            } else if self.reveal {
                 cx.scroll_to_reveal("log", crate::scene::Rect::new(0., 400., 10., 20.));
             } else {
                 cx.scroll_to_end("log");
@@ -1340,6 +1344,7 @@ mod tests {
             Opening {
                 lines: 30,
                 reveal: false,
+                both: false,
             },
             (200., 300.),
         );
@@ -1350,11 +1355,29 @@ mod tests {
     }
 
     #[test]
+    fn asking_for_the_end_and_a_reveal_together_ends_at_the_end() {
+        let host = TestHost::new(
+            Opening {
+                lines: 30,
+                reveal: false,
+                both: true,
+            },
+            (200., 300.),
+        );
+        assert_eq!(
+            host.scroll_offset("log").1,
+            500.,
+            "not the reveal's top alignment"
+        );
+    }
+
+    #[test]
     fn a_reveal_asked_for_a_container_that_is_new_this_frame_is_not_lost() {
         let mut host = TestHost::new(
             Opening {
                 lines: 30,
                 reveal: true,
+                both: false,
             },
             (200., 300.),
         );

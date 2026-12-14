@@ -137,6 +137,7 @@ impl TextInput {
         self.emacs_keys = on;
     }
 
+    /// Whether Ctrl+A and Ctrl+E move to the line start and end (see [`TextInput::set_emacs_keys`]).
     pub fn emacs_keys(&self) -> bool {
         self.emacs_keys
     }
