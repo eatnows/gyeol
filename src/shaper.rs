@@ -1,4 +1,5 @@
 //! Text shaping and measuring. Needs no GPU, so layout code and tests can use it directly.
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use cosmic_text::{
@@ -60,7 +61,7 @@ impl From<f32> for TextStyle {
     }
 }
 
-type FontKey = (Option<&'static str>, u16, bool);
+type FontKey = (Option<Cow<'static, str>>, u16, bool);
 
 /// Text, style, the wrap width's bits (none: one line) and each span's length and font (none: plain text).
 type ShapedKey = (
@@ -84,21 +85,21 @@ pub struct SpanRun {
 /// The font a span ends up with: its own choices over the element's.
 fn span_font(span: &Span, style: TextStyle) -> FontKey {
     (
-        span.family.or(style.family),
+        span.family.clone().or(style.family.map(Cow::Borrowed)),
         span.weight.unwrap_or(style.weight),
         style.italic || span.italic,
     )
 }
 
-fn attrs((family, weight, italic): FontKey) -> Attrs<'static> {
+fn attrs((family, weight, italic): &FontKey) -> Attrs<'_> {
     let mut attrs = Attrs::new();
     if let Some(name) = family {
         attrs = attrs.family(Family::Name(name));
     }
-    if weight != 400 {
-        attrs = attrs.weight(Weight(weight));
+    if *weight != 400 {
+        attrs = attrs.weight(Weight(*weight));
     }
-    if italic {
+    if *italic {
         attrs = attrs.style(FontStyle::Italic);
     }
     attrs
@@ -288,6 +289,7 @@ impl Shaper {
         wrap: Option<f32>,
     ) -> (&Buffer, &mut FontSystem) {
         let frame = self.frame;
+        let fonts: Vec<FontKey> = spans.iter().map(|s| span_font(s, style)).collect();
         let entry = self
             .shaped
             .entry((
@@ -296,7 +298,8 @@ impl Shaper {
                 wrap.map(f32::to_bits),
                 spans
                     .iter()
-                    .map(|s| (s.text.len(), span_font(s, style)))
+                    .zip(&fonts)
+                    .map(|(s, font)| (s.text.len(), font.clone()))
                     .collect(),
             ))
             .or_insert_with(|| {
@@ -311,17 +314,17 @@ impl Shaper {
                     Wrap::None
                 });
                 buffer.set_size(wrap, None);
-                let base = attrs((style.family, style.weight, style.italic));
+                let base_font = (style.family.map(Cow::Borrowed), style.weight, style.italic);
+                let base = attrs(&base_font);
                 if spans.is_empty() {
                     buffer.set_text(text, &base, Shaping::Advanced, None);
                 } else {
                     buffer.set_rich_text(
-                        spans.iter().enumerate().map(|(i, span)| {
-                            (
-                                span.text.as_str(),
-                                attrs(span_font(span, style)).metadata(i),
-                            )
-                        }),
+                        spans
+                            .iter()
+                            .zip(&fonts)
+                            .enumerate()
+                            .map(|(i, (span, font))| (span.text.as_str(), attrs(font).metadata(i))),
                         &base,
                         Shaping::Advanced,
                         None,
@@ -479,6 +482,21 @@ mod tests {
             .map(|r| r.rect.y.to_bits())
             .collect::<std::collections::HashSet<_>>();
         assert_eq!(lines.len() as f32 * 22., height);
+    }
+
+    #[test]
+    fn a_span_family_can_be_chosen_at_run_time() {
+        let mut shaper = Shaper::new();
+        let chosen = String::from("Menlo");
+        let mono = [
+            Span::new("iiiiii").family(chosen.clone()),
+            Span::new("WWWWWW").family(chosen),
+        ];
+        let runs = shaper.span_runs(&mono, 16., None);
+        assert!(
+            (runs[0].rect.w - runs[1].rect.w).abs() < 0.01,
+            "a String names the font like a literal does"
+        );
     }
 
     #[test]

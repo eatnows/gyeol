@@ -3,7 +3,9 @@
 //!
 //!     cargo run --example rich_text
 //!     cargo run --example rich_text --features snapshot -- --snapshot out.png [scale]   # headless
-use gyeol::{Color, Cx, Element, Span, View, WindowOptions, div, rich_text, run_view_with, text};
+use gyeol::{
+    Color, Cx, Decoration, Element, Span, View, WindowOptions, div, rich_text, run_view_with, text,
+};
 
 struct Doc {
     last_click: Option<u64>,
@@ -31,7 +33,16 @@ fn spans() -> Vec<Span> {
         Span::new(" 줄바꿈됩니다. See the "),
         Span::new("docs").color(LINK).underline().id(1),
         Span::new(" or the "),
-        Span::new("changelog").color(LINK).underline().id(2),
+        Span::new("changelog")
+            .color(LINK)
+            .underline()
+            .id(2)
+            // Lines and chips are values too: this link has a bolder, lower underline.
+            .decoration(Decoration {
+                thickness: 0.12,
+                underline_offset: 0.2,
+                ..Decoration::default()
+            }),
         Span::new("."),
     ]
 }

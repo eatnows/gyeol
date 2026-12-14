@@ -45,7 +45,7 @@ pub use input::{InputChange, InputStyle, TextInput, cycle_focus, text_input};
 pub use list::{list_rows, uniform_list};
 pub use pointer::{PointerKind, PointerSample};
 pub use renderer::{Acquired, Renderer};
-pub use rich::Span;
+pub use rich::{Decoration, Span};
 pub use scene::{
     BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, MAX_GRADIENT_LAYERS,
     MAX_GRADIENT_STOPS, MAX_SHADOWS, Path, PathCommand, Quad, RadialSize, Rect, Scene, Shadow,

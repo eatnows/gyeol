@@ -652,6 +652,35 @@ mod tests {
         assert_eq!(host.cursor(), Cursor::Default, "and back to normal past it");
     }
 
+    /// A link whose span chooses its own cursor.
+    struct Hand;
+
+    impl View for Hand {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                crate::rich_text([
+                    crate::Span::new("plain "),
+                    crate::Span::new("link").id(1).cursor(Cursor::Grab),
+                ])
+                .text_size(16.)
+                .on_span_click(|_: &mut Hand, _, _| {}),
+            )
+        }
+    }
+
+    #[test]
+    fn a_span_can_pick_its_own_cursor() {
+        let mut host = TestHost::new(Hand, (400., 300.));
+        let runs = Shaper::new().span_runs(
+            &[crate::Span::new("plain "), crate::Span::new("link")],
+            16.,
+            None,
+        );
+        let r = runs[1].rect;
+        host.mouse_move((r.x + r.w / 2., r.y + r.h / 2.));
+        assert_eq!(host.cursor(), Cursor::Grab);
+    }
+
     #[test]
     fn a_link_that_wraps_can_be_clicked_on_either_line() {
         let mut host = links(true);
@@ -1277,6 +1306,64 @@ mod tests {
             away,
             "a reader who scrolled up is left alone"
         );
+    }
+
+    /// A log that is longer than its window from the very first frame and asks for its end there.
+    struct Opening {
+        lines: usize,
+        reveal: bool,
+    }
+
+    impl View for Opening {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                div()
+                    .id("log")
+                    .h(100.)
+                    .overflow_y_scroll()
+                    .children((0..self.lines).map(|_| div().h(20.))),
+            )
+        }
+
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            if self.reveal {
+                cx.scroll_to_reveal("log", crate::scene::Rect::new(0., 400., 10., 20.));
+            } else {
+                cx.scroll_to_end("log");
+            }
+        }
+    }
+
+    #[test]
+    fn a_log_that_asks_for_its_end_on_the_first_frame_starts_there() {
+        let mut host = TestHost::new(
+            Opening {
+                lines: 30,
+                reveal: false,
+            },
+            (200., 300.),
+        );
+        // 30 lines of 20px in a 100px log.
+        assert_eq!(host.scroll_offset("log").1, 500.);
+        host.frame();
+        assert_eq!(host.scroll_offset("log").1, 500., "and stays");
+    }
+
+    #[test]
+    fn a_reveal_asked_for_a_container_that_is_new_this_frame_is_not_lost() {
+        let mut host = TestHost::new(
+            Opening {
+                lines: 30,
+                reveal: true,
+            },
+            (200., 300.),
+        );
+        // The row at 400..420 ends 320px below the top of a 100px view; the request came before the
+        // container had ever been laid out.
+        assert_eq!(host.scroll_offset("log").1, 320.);
+        host.state_mut().reveal = false;
+        host.frame();
+        assert_eq!(host.scroll_offset("log").1, 500.);
     }
 
     struct Slider {

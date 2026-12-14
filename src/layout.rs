@@ -267,6 +267,13 @@ impl<S> Laid<S> {
             .find_map(|run| node.spans[run.span].id.map(|id| (i, run.span, id)))
     }
 
+    /// The cursor over span `span` of element `index`.
+    pub fn span_cursor(&self, index: usize, span: usize) -> Cursor {
+        self.nodes[index].spans[span]
+            .cursor
+            .unwrap_or(Cursor::Pointer)
+    }
+
     pub fn on_span_click(&self, index: usize) -> Option<&SpanHandler<S>> {
         self.nodes[index].on_span_click.as_ref()
     }
@@ -852,8 +859,9 @@ fn push_rich_text(scene: &mut Scene, shaper: &mut Shaper, text: Text) {
     let (x, y) = text.origin;
     for run in &runs {
         if let Some(color) = text.spans[run.span].background {
-            // A little shorter than the line, so the chips of wrapped lines do not touch.
-            let inset = ((run.rect.h - size * 1.2) / 2.).max(0.);
+            // Shorter than the line by default, so the chips of wrapped lines do not touch.
+            let height = text.spans[run.span].decoration.background_height * size;
+            let inset = ((run.rect.h - height) / 2.).max(0.);
             let rect = Rect::new(
                 x + run.rect.x,
                 y + run.rect.y + inset,
@@ -868,12 +876,14 @@ fn push_rich_text(scene: &mut Scene, shaper: &mut Shaper, text: Text) {
         .flat_map(|run| {
             let span = &text.spans[run.span];
             let color = span.color.unwrap_or(text.color);
-            let thickness = (size / 14.).max(1.);
+            let d = span.decoration;
+            let thickness = (size * d.thickness).max(1.);
             let at =
                 |dy: f32| Rect::new(x + run.rect.x, y + run.baseline + dy, run.rect.w, thickness);
             [
-                span.underline.then(|| (at(size * 0.12), color)),
-                span.strike.then(|| (at(-size * 0.3), color)),
+                span.underline
+                    .then(|| (at(size * d.underline_offset), color)),
+                span.strike.then(|| (at(-size * d.strike_offset), color)),
             ]
         })
         .flatten()
@@ -1747,6 +1757,54 @@ mod tests {
             strike.bounds.y < underline.bounds.y,
             "a strikethrough runs through the letters, an underline sits below them"
         );
+    }
+
+    #[test]
+    fn a_spans_decoration_moves_and_resizes_its_lines_and_background() {
+        use crate::{
+            element::rich_text,
+            rich::{Decoration, Span},
+            scene::Item,
+        };
+        let rects = |decoration: Decoration| {
+            let spans = vec![
+                Span::new("chip")
+                    .background(Color::hex(0xeeeeee))
+                    .underline()
+                    .strike()
+                    .decoration(decoration),
+            ];
+            let (_, scene) = lay(
+                div().text_size(16.).child(rich_text(spans)),
+                &mut Shaper::new(),
+            );
+            let quads: Vec<_> = scene
+                .items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Quad(q) => Some(q.bounds),
+                    _ => None,
+                })
+                .collect();
+            let [bg, strike, underline] = quads[..] else {
+                panic!("expected chip, strike, underline; got {}", quads.len());
+            };
+            (bg, strike, underline)
+        };
+        let (bg, strike, underline) = rects(Decoration::default());
+        let (bg2, strike2, underline2) = rects(Decoration {
+            thickness: 0.25,
+            underline_offset: 0.3,
+            strike_offset: 0.1,
+            background_height: 1.,
+        });
+        assert!(
+            underline2.h > underline.h && strike2.h > strike.h,
+            "thicker"
+        );
+        assert!(underline2.y > underline.y, "the underline sits lower");
+        assert!(strike2.y > strike.y, "the strikethrough sits lower");
+        assert!(bg2.h < bg.h, "a shorter chip");
     }
 
     #[test]

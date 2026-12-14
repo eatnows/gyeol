@@ -56,6 +56,8 @@ pub(crate) struct Host<S: View> {
     laid: Option<Laid<S>>,
     mouse: (f32, f32),
     scroll: ScrollStore,
+    /// Reveal requests whose container was not in the layout they were made against.
+    reveals: Vec<(crate::element::ElementId, crate::scene::Rect)>,
     /// Rotations that are easing towards a new angle.
     rotations: layout::TransformStore,
     /// Where the left button went down, while it is held.
@@ -95,7 +97,7 @@ impl<S: View> Host<S> {
                 (
                     id,
                     ScrollInfo {
-                        offset: self.scroll.get(&id).copied().unwrap_or_default(),
+                        offset: self.scroll_offset(id),
                         viewport: (viewport.w, viewport.h),
                         max: laid.scroll_limits(id).map_or((0., 0.), |(_, max)| max),
                         origin: (viewport.x, viewport.y),
@@ -106,16 +108,50 @@ impl<S: View> Host<S> {
     }
 
     pub fn scroll_offset(&self, id: crate::element::ElementId) -> (f32, f32) {
-        self.scroll.get(&id).copied().unwrap_or_default()
+        let stored = self.scroll.get(&id).copied().unwrap_or_default();
+        // A container asked to follow its end is at infinity until layout finds where that is.
+        let max = self
+            .laid
+            .as_ref()
+            .and_then(|laid| laid.scroll_limits(id))
+            .map_or((0., 0.), |(_, max)| max);
+        (
+            if stored.0.is_finite() {
+                stored.0
+            } else {
+                max.0
+            },
+            if stored.1.is_finite() {
+                stored.1
+            } else {
+                max.1
+            },
+        )
     }
 
-    /// Scrolls containers so the regions the app asked to reveal are visible.
-    fn apply_reveals(&mut self, reveals: Vec<(crate::element::ElementId, crate::scene::Rect)>) {
-        let Some(laid) = &self.laid else { return };
-        for (id, region) in reveals {
+    /// Takes the scroll requests the app made through `cx`: follow-the-end ones are recorded for the
+    /// next layout to resolve (they need no layout of their own), reveals wait for [`Self::apply_reveals`].
+    fn take_scroll_requests(&mut self, cx: &mut Cx) {
+        for id in std::mem::take(&mut cx.scroll_ends) {
+            self.scroll.entry(id).or_insert((0., 0.)).1 = f32::INFINITY;
+        }
+        self.reveals.append(&mut cx.reveals);
+    }
+
+    /// Scrolls containers so the regions the app asked to reveal are visible, as far as the latest
+    /// layout knows their container; a request for any other stays queued. Says whether anything was
+    /// applied.
+    fn apply_reveals(&mut self) -> bool {
+        let Some(laid) = &self.laid else {
+            return false;
+        };
+        let mut applied = false;
+        for (id, region) in std::mem::take(&mut self.reveals) {
             let Some((viewport, max)) = laid.scroll_limits(id) else {
+                self.reveals.push((id, region));
                 continue;
             };
+            applied = true;
             let entry = self.scroll.entry(id).or_insert((0., 0.));
             let reveal = |offset: f32, start: f32, len: f32, view: f32, max: f32| {
                 let target = if start < offset {
@@ -133,10 +169,12 @@ impl<S: View> Host<S> {
             entry.0 = reveal(entry.0, region.x, region.w, viewport.0, max.0);
             entry.1 = reveal(entry.1, region.y, region.h, viewport.1, max.1);
         }
+        applied
     }
 
     pub fn new(state: S) -> Self {
         Host {
+            reveals: Vec::new(),
             state,
             laid: None,
             mouse: (0., 0.),
@@ -161,8 +199,8 @@ impl<S: View> App for Host<S> {
         // previous frame's snapshot.
         cx.scroll_info = self.scroll_snapshot();
         self.state.event(&event, cx);
-        let reveals = std::mem::take(&mut cx.reveals);
-        self.apply_reveals(reveals);
+        self.take_scroll_requests(cx);
+        self.apply_reveals();
     }
 
     fn close_requested(&mut self, cx: &mut Cx) -> bool {
@@ -176,8 +214,8 @@ impl<S: View> App for Host<S> {
         let root = self.state.view(cx);
         // Scroll requests made while ticking or building the view apply to this frame's layout, which
         // clamps them to the content it now has (a log that grew in `tick` follows its end).
-        let reveals = std::mem::take(&mut cx.reveals);
-        self.apply_reveals(reveals);
+        self.take_scroll_requests(cx);
+        self.apply_reveals();
         let (laid, scene, animating) = layout::layout_and_paint_at(
             root,
             cx.size(),
@@ -196,6 +234,14 @@ impl<S: View> App for Host<S> {
             cx.request_redraw_after(std::time::Duration::from_millis(16));
         }
         self.laid = Some(laid);
+        // Followers of an end that this layout did not contain are not waiting for anything.
+        self.scroll.retain(|_, offset| offset.1.is_finite());
+        // A reveal for a container that only exists since this layout (it could not be placed before)
+        // moves it now and gets its own frame; whatever still finds no container is dropped.
+        if self.apply_reveals() {
+            cx.request_redraw_after(std::time::Duration::ZERO);
+        }
+        self.reveals.clear();
         scene
     }
 }
@@ -233,8 +279,13 @@ impl<S: View> Host<S> {
             Event::MouseMoved { pos } => {
                 self.mouse = pos;
                 let cursor = laid.cursor_at(pos);
-                let over_span = cursor == Cursor::Default && laid.span_at(pos, cx.shaper).is_some();
-                cx.set_cursor(if over_span { Cursor::Pointer } else { cursor });
+                let span = laid
+                    .span_at(pos, cx.shaper)
+                    .filter(|_| cursor == Cursor::Default);
+                cx.set_cursor(match span {
+                    Some((element, span, _)) => laid.span_cursor(element, span),
+                    None => cursor,
+                });
                 if let Some((capture, button, click_count)) = self.captured {
                     if let Some(i) = laid.resolve(capture) {
                         if let Some(handler) = laid.on_drag(i) {

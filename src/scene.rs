@@ -600,7 +600,11 @@ impl Quad {
 }
 
 /// A run of text starting at `origin` (its top-left corner), in one style.
+///
+/// Build it with [`Text::new`] or [`Text::rich`] and set the optional fields afterwards; the struct is
+/// `#[non_exhaustive]` so that later versions can add fields without breaking callers.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Text {
     pub origin: (f32, f32),
     /// All of the text; for rich text, the spans' texts one after the other.
