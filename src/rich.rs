@@ -43,7 +43,9 @@ pub struct Span {
     /// Only the primary (left) button clicks a span, and only a press and release on the same run
     /// count. Runs without an id are not clickable.
     pub id: Option<u64>,
-    /// The mouse cursor over a clickable run; [`Cursor::Pointer`] when `None`.
+    /// The mouse cursor over a clickable run (one with an `id`); [`Cursor::Pointer`] when `None`. It
+    /// applies only while the element's own cursor is the default: an element that sets a cursor
+    /// keeps it over its runs.
     pub cursor: Option<Cursor>,
     /// Where this run's lines and background sit.
     pub decoration: Decoration,
@@ -52,6 +54,10 @@ pub struct Span {
 /// Where the lines and the background of a [`Span`] are drawn, in em: multiples of the text size, so
 /// they scale with it. The default is a thin underline just below the baseline, a strikethrough
 /// through the x-height and a background a little shorter than the line.
+///
+/// The fields are public and the struct is deliberately not `#[non_exhaustive]`, so that
+/// `Decoration { thickness: 0.1, ..Decoration::default() }` works; a new field would be a breaking
+/// change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Decoration {
     /// Thickness of underline and strikethrough (never thinner than one pixel).
@@ -147,7 +153,8 @@ impl Span {
         self
     }
 
-    /// The mouse cursor over this run when it is clickable (a hand by default).
+    /// The mouse cursor over this run when it is clickable, that is when it has an [`id`](Span::id)
+    /// (a hand by default). Ignored when the element sets a cursor of its own.
     pub fn cursor(mut self, cursor: Cursor) -> Span {
         self.cursor = Some(cursor);
         self

@@ -56,6 +56,8 @@ pub(crate) struct Host<S: View> {
     laid: Option<Laid<S>>,
     mouse: (f32, f32),
     scroll: ScrollStore,
+    /// Containers asked for their end since the last frame was laid out.
+    ended: Vec<crate::element::ElementId>,
     /// Reveal requests whose container was not in the layout they were made against.
     reveals: Vec<(crate::element::ElementId, crate::scene::Rect)>,
     /// Rotations that are easing towards a new angle.
@@ -134,6 +136,7 @@ impl<S: View> Host<S> {
     fn take_scroll_requests(&mut self, cx: &mut Cx) {
         for id in std::mem::take(&mut cx.scroll_ends) {
             self.scroll.entry(id).or_insert((0., 0.)).1 = f32::INFINITY;
+            self.ended.push(id);
         }
         self.reveals.append(&mut cx.reveals);
     }
@@ -167,7 +170,10 @@ impl<S: View> Host<S> {
                 target.max(0.)
             };
             entry.0 = reveal(entry.0, region.x, region.w, viewport.0, max.0);
-            entry.1 = reveal(entry.1, region.y, region.h, viewport.1, max.1);
+            // A container asked for its end stays there vertically: the end wins over a reveal.
+            if !self.ended.contains(&id) {
+                entry.1 = reveal(entry.1, region.y, region.h, viewport.1, max.1);
+            }
         }
         applied
     }
@@ -175,6 +181,7 @@ impl<S: View> Host<S> {
     pub fn new(state: S) -> Self {
         Host {
             reveals: Vec::new(),
+            ended: Vec::new(),
             state,
             laid: None,
             mouse: (0., 0.),
@@ -242,6 +249,7 @@ impl<S: View> App for Host<S> {
             cx.request_redraw_after(std::time::Duration::ZERO);
         }
         self.reveals.clear();
+        self.ended.clear();
         scene
     }
 }
