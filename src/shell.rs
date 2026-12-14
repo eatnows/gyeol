@@ -187,6 +187,11 @@ pub struct Cx<'a> {
     pub(crate) reveals: Vec<(crate::element::ElementId, Rect)>,
     /// Containers asked to scroll to the end of their content (once).
     pub(crate) scroll_ends: Vec<crate::element::ElementId>,
+    /// The width each scroll container had in the previous layout when the view was built against it
+    /// (`None`: it had none yet). A view that lays things out by that width (a wrapping text field)
+    /// records it with [`Cx::built_against_width`]; if the new layout gives another width, the host
+    /// asks for one more frame so that the view catches up.
+    pub(crate) built_widths: Vec<(crate::element::ElementId, Option<f32>)>,
     /// Pointer readings since the previous pointer event, oldest first.
     pub(crate) pointer_samples: Vec<crate::pointer::PointerSample>,
     /// The reading that belongs to the event being handled, when the platform gave one.
@@ -215,6 +220,7 @@ impl<'a> Cx<'a> {
             scroll_info: Default::default(),
             reveals: Vec::new(),
             scroll_ends: Vec::new(),
+            built_widths: Vec::new(),
             pointer_samples: Vec::new(),
             pointer: None,
             close: false,
@@ -319,6 +325,17 @@ impl<'a> Cx<'a> {
     pub fn scroll_to_reveal(&mut self, id: impl std::hash::Hash, region: Rect) {
         self.reveals
             .push((crate::element::ElementId::new(id), region));
+    }
+
+    /// Notes that this frame's view was built for the container `id` being `width` wide (what
+    /// [`Cx::viewport`] reported, `None` before its first layout), so that the host draws another frame
+    /// when the new layout turns out different.
+    pub(crate) fn built_against_width(
+        &mut self,
+        id: crate::element::ElementId,
+        width: Option<f32>,
+    ) {
+        self.built_widths.push((id, width));
     }
 
     /// Every pointer reading since the previous pointer event, oldest first; the last one is where
