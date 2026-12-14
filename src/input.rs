@@ -941,7 +941,11 @@ fn single_line(s: &str) -> String {
 }
 
 /// How a [`text_input`] looks. Background, border and padding belong to the element you wrap it in.
+///
+/// Build it with [`InputStyle::new`] and the builder methods; the struct is `#[non_exhaustive]` so that
+/// later versions can add fields without breaking callers.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct InputStyle {
     pub font: TextStyle,
     pub color: Color,
