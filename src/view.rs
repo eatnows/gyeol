@@ -414,6 +414,8 @@ impl<S: View> Host<S> {
                     handler(&mut self.state, cx);
                 }
             }
+            // A hidden pointer must not outlive the focus: nothing else would show it again until the next move.
+            Event::FocusChanged(false) => cx.set_cursor(Cursor::Default),
             Event::Scroll { delta, pos } => {
                 let (dx, dy) = match delta {
                     ScrollDelta::Lines(x, y) => (x * LINE_SCROLL, y * LINE_SCROLL),
@@ -437,6 +439,8 @@ impl From<Cursor> for winit::window::CursorIcon {
             Cursor::Grab => winit::window::CursorIcon::Grab,
             Cursor::Grabbing => winit::window::CursorIcon::Grabbing,
             Cursor::NotAllowed => winit::window::CursorIcon::NotAllowed,
+            // Hidden through the window's cursor visibility, not an icon; this is only what stays under it.
+            Cursor::None => winit::window::CursorIcon::Default,
         }
     }
 }

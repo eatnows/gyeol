@@ -170,6 +170,11 @@ impl<S: View> TestHost<S> {
         self.platform.cursor.get()
     }
 
+    /// Whether the pointer is shown: false while the app asks for [`Cursor::None`].
+    pub fn cursor_visible(&self) -> bool {
+        self.platform.cursor.get() != Cursor::None
+    }
+
     pub fn ime_allowed(&self) -> bool {
         self.platform.ime_allowed.get()
     }
@@ -1563,6 +1568,110 @@ mod tests {
         assert_eq!(CursorIcon::from(Cursor::Grab), CursorIcon::Grab);
         assert_eq!(CursorIcon::from(Cursor::Grabbing), CursorIcon::Grabbing);
         assert_eq!(CursorIcon::from(Cursor::NotAllowed), CursorIcon::NotAllowed);
+    }
+
+    /// Four 100x100 cells in a row: hidden, hidden with a plain child, hidden with a pointer child, plain.
+    struct Hidden;
+
+    impl View for Hidden {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let hidden = || div().w(100.).h(100.).cursor(Cursor::None);
+            div()
+                .row()
+                .child(hidden())
+                .child(hidden().child(div().w(50.).h(50.)))
+                .child(hidden().child(div().w(50.).h(50.).cursor(Cursor::Pointer)))
+                .child(div().w(100.).h(100.))
+                .child(div().overlay().left(0.).top(150.).w(100.).h(40.).bg(HOT))
+                .child(
+                    div()
+                        .id("drag")
+                        .overlay()
+                        .left(100.)
+                        .top(150.)
+                        .w(100.)
+                        .h(40.)
+                        .cursor(Cursor::None)
+                        .on_mouse_down(|_: &mut Hidden, _, _| {})
+                        .on_drag(|_: &mut Hidden, _, _| {}),
+                )
+        }
+    }
+
+    #[test]
+    fn the_pointer_is_hidden_only_while_it_is_over_a_cursor_none_element() {
+        let mut host = TestHost::new(Hidden, (400., 200.));
+        assert!(host.cursor_visible());
+        host.mouse_move((50., 50.));
+        assert_eq!(host.cursor(), Cursor::None);
+        assert!(!host.cursor_visible());
+        host.mouse_move((60., 70.));
+        assert!(
+            !host.cursor_visible(),
+            "moving inside it again changes nothing"
+        );
+        host.mouse_move((350., 50.));
+        assert!(host.cursor_visible(), "back past its edge");
+        host.mouse_move((50., 50.));
+        host.mouse_move((50., 120.));
+        assert!(host.cursor_visible(), "below it, over nothing");
+    }
+
+    #[test]
+    fn a_child_without_a_cursor_inherits_none_and_one_with_a_cursor_wins() {
+        let mut host = TestHost::new(Hidden, (400., 200.));
+        host.mouse_move((125., 25.));
+        assert!(!host.cursor_visible(), "plain child of a hidden parent");
+        host.mouse_move((225., 25.));
+        assert_eq!(host.cursor(), Cursor::Pointer);
+        assert!(host.cursor_visible());
+        host.mouse_move((275., 75.));
+        assert!(!host.cursor_visible(), "the parent's part of that cell");
+    }
+
+    #[test]
+    fn an_overlay_over_a_hidden_element_shows_the_pointer_again() {
+        let mut host = TestHost::new(Hidden, (400., 200.));
+        host.mouse_move((50., 170.));
+        assert!(
+            host.cursor_visible(),
+            "an overlay with no cursor of its own"
+        );
+        host.mouse_move((150., 170.));
+        assert!(!host.cursor_visible(), "an overlay that hides it");
+    }
+
+    #[test]
+    fn a_drag_follows_the_pointer_position_for_the_cursor_not_the_captured_element() {
+        let mut host = TestHost::new(Hidden, (400., 200.));
+        host.mouse_down((150., 170.));
+        assert!(!host.cursor_visible());
+        host.mouse_move((350., 50.));
+        assert!(host.cursor_visible(), "dragged out over a plain cell");
+        host.mouse_move((150., 170.));
+        assert!(!host.cursor_visible(), "and back onto the element");
+        host.mouse_up((150., 170.));
+        assert!(!host.cursor_visible());
+    }
+
+    #[test]
+    fn losing_focus_shows_the_pointer_again() {
+        let mut host = TestHost::new(Hidden, (400., 200.));
+        host.mouse_move((50., 50.));
+        assert!(!host.cursor_visible());
+        host.event(Event::FocusChanged(false));
+        assert!(host.cursor_visible());
+        host.event(Event::FocusChanged(true));
+        host.mouse_move((60., 60.));
+        assert!(!host.cursor_visible(), "hidden again by the next move");
+    }
+
+    #[test]
+    fn cursor_none_maps_to_a_window_cursor_icon_that_stays_under_the_hidden_pointer() {
+        assert_eq!(
+            winit::window::CursorIcon::from(Cursor::None),
+            winit::window::CursorIcon::Default
+        );
     }
 
     struct Menu {

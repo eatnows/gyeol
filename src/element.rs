@@ -90,7 +90,11 @@ impl ElementId {
 }
 
 /// The mouse cursor shown over an element.
+///
+/// `#[non_exhaustive]`: later versions may add cursors, so a `match` on it needs a wildcard arm.
+/// [`Cursor::Default`] means "no opinion": an element left at it shows its parent's cursor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cursor {
     #[default]
     Default,
@@ -106,6 +110,13 @@ pub enum Cursor {
     Grabbing,
     /// A circle with a slash: the action is not available (CSS `not-allowed`).
     NotAllowed,
+    /// No pointer at all (CSS `cursor: none`), for a canvas that draws its own. It lasts only while the
+    /// mouse is over the element: the pointer comes back past its edge, over a child that asks for another
+    /// cursor, or when the window loses focus.
+    ///
+    /// Adding this variant, together with `#[non_exhaustive]`, breaks code that matches on `Cursor`
+    /// exhaustively.
+    None,
 }
 
 /// Everything about how an element is laid out and painted. Edges are `[top, right, bottom, left]`.

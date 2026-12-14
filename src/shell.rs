@@ -79,6 +79,10 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn set_cursor(&self, cursor: crate::element::Cursor) {
+        // winit keeps the visibility per window and ignores a repeat (on macOS it is a cursor rect over the
+        // view, not NSCursor hide/unhide), so nothing stays hidden once the pointer or the app leaves.
+        self.0
+            .set_cursor_visible(cursor != crate::element::Cursor::None);
         self.0.set_cursor(winit::window::CursorIcon::from(cursor));
     }
 
@@ -450,7 +454,9 @@ impl<'a> Cx<'a> {
         self.platform.theme().unwrap_or(SystemTheme::Light)
     }
 
-    /// Sets the mouse cursor shown over the window.
+    /// Sets the mouse cursor shown over the window; [`Cursor::None`](crate::Cursor::None) hides it.
+    /// Elements normally do this with [`Element::cursor`](crate::Element::cursor), which is applied on every
+    /// mouse move and so overrides what is set here.
     pub fn set_cursor(&self, cursor: crate::element::Cursor) {
         self.platform.set_cursor(cursor);
     }
