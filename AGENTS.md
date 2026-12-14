@@ -66,7 +66,7 @@ Run `cargo fmt` to fix formatting. Never run it as a drive-by on code you are no
 2. One logical change per PR. Implement with its tests (and example/docs if user-facing).
 3. Run the four commands above.
 4. Commit and **title the PR** with Conventional Commits (`feat: …`, `fix: …`, `feat!: …` for breaking).
-   The PR is squash-merged and its title decides the next version (see CONTRIBUTING.md).
+   The commits that reach `main` decide the next version and the changelog (see CONTRIBUTING.md).
 5. Open the PR against `main`; CI (`test`, `pr-title`) must pass.
 
 ## Do not

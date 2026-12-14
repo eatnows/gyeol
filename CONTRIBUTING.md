@@ -13,31 +13,30 @@ cargo fmt
 
 ## Workflow
 
-`main` is the only long-lived branch and is always releasable. Branch from `main`, open a pull request against `main`, and it is **squash-merged** once the `test` check passes.
+`main` is the only long-lived branch and is always releasable. Branch from `main`, open a pull request against `main`, and it is merged once the `test` check passes.
 
 ## Commit messages and PR titles
 
-Use [Conventional Commits](https://www.conventionalcommits.org). The PR title becomes the commit on `main` and decides the next version:
+Use [Conventional Commits](https://www.conventionalcommits.org). Each commit that reaches `main` is read by release-please, and its subject decides the next version:
 
-| Title | Effect (before 1.0) |
+| Commit subject | Effect (before 1.0) |
 |---|---|
 | `feat: …` | minor bump (`0.1.0` → `0.2.0`) |
 | `fix: …`, `perf: …` | patch bump |
-| `feat!: …` (the `!` in the title) | minor bump (major once ≥ 1.0) |
+| `feat!: …` (the `!` in the subject) | minor bump (major once ≥ 1.0) |
 | `docs:`, `test:`, `refactor:`, `chore:`, `ci:` | no release on their own |
 
-Mark breaking changes with `!` in the PR title. A `BREAKING CHANGE:` footer in the PR body is dropped on squash-merge and is not seen.
+Mark breaking changes with `!` in the commit subject and/or a `BREAKING CHANGE:` footer in the commit message. Do not mark changes that are not breaking.
 
 ## AI-assisted contributions
 
 If you use an AI tool at any point in a contribution, disclose each tool with a
-`Co-authored-by: Name <email>` trailer in the PR description and in the final
-squash commit message. Use the name and email specified by the tool provider;
+`Co-authored-by: Name <email>` trailer in the PR description and in each
+commit message. Use the name and email specified by the tool provider;
 for Codex, use `Codex <codex@openai.com>`. If no address is specified for a
 tool, identify it by name and use an address under the reserved `.invalid`
 domain. Such an address documents attribution but does not link a GitHub
-account. Check the squash commit message before merging:
-PR description trailers are not automatically preserved.
+account.
 
 ## Releases
 
