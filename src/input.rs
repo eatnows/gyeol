@@ -81,6 +81,7 @@ pub struct TextInput {
     style: Cell<TextStyle>,
     ime_enabled: Cell<bool>,
     masked: bool,
+    emacs_keys: bool,
 }
 
 impl Default for TextInput {
@@ -105,6 +106,7 @@ impl TextInput {
             style: Cell::new(TextStyle::new(14.)),
             ime_enabled: Cell::new(false),
             masked: false,
+            emacs_keys: true,
         }
     }
 
@@ -126,6 +128,17 @@ impl TextInput {
 
     pub fn is_masked(&self) -> bool {
         self.masked
+    }
+
+    /// Whether Ctrl+A and Ctrl+E move to the start and end of the line on macOS, as in its native
+    /// text fields (on by default). Turn it off for an app that gives those keys another meaning;
+    /// elsewhere Ctrl is the shortcut modifier and the keys never do this.
+    pub fn set_emacs_keys(&mut self, on: bool) {
+        self.emacs_keys = on;
+    }
+
+    pub fn emacs_keys(&self) -> bool {
+        self.emacs_keys
     }
 
     /// `s` as drawn: itself, or one bullet per character when masked.
@@ -343,10 +356,12 @@ impl TextInput {
         self.move_to(to, extend);
     }
 
+    /// Moves the caret to the start of the text (the field is a single line, so this is the line start).
     pub fn move_home(&mut self, extend: bool) {
         self.move_to(0, extend);
     }
 
+    /// Moves the caret to the end of the text (the field is a single line, so this is the line end).
     pub fn move_end(&mut self, extend: bool) {
         self.move_to(self.text.len(), extend);
     }
@@ -517,10 +532,20 @@ impl TextInput {
             },
             // Emacs-style line start and end, as in every macOS text field. (Elsewhere Ctrl is the
             // shortcut modifier, so Ctrl+A is select all above.)
-            Key::Char(c) if mods.ctrl && !mods.command() && c.eq_ignore_ascii_case("a") => {
+            Key::Char(c)
+                if self.emacs_keys
+                    && mods.ctrl
+                    && !mods.command()
+                    && c.eq_ignore_ascii_case("a") =>
+            {
                 self.move_home(shift)
             }
-            Key::Char(c) if mods.ctrl && !mods.command() && c.eq_ignore_ascii_case("e") => {
+            Key::Char(c)
+                if self.emacs_keys
+                    && mods.ctrl
+                    && !mods.command()
+                    && c.eq_ignore_ascii_case("e") =>
+            {
                 self.move_end(shift)
             }
             _ if mods.command() => {}
@@ -1215,6 +1240,25 @@ mod tests {
             h.state().name.selected_text(),
             "one two",
             "Shift extends the selection"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn control_a_and_e_do_nothing_once_the_app_turns_the_emacs_keys_off() {
+        let mut h = host();
+        h.state_mut().name.set_emacs_keys(false);
+        h.click(NAME_AT);
+        type_str(&mut h, "one two");
+        h.set_modifiers(Modifiers {
+            ctrl: true,
+            ..Default::default()
+        });
+        h.key(Key::Char("a".into()), Some("\u{1}"));
+        assert_eq!(
+            (h.state().name.text(), h.state().name.caret()),
+            ("one two", 7),
+            "the caret stays and no control character is typed"
         );
     }
 

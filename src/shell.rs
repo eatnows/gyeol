@@ -185,6 +185,8 @@ pub struct Cx<'a> {
         std::collections::HashMap<crate::element::ElementId, crate::list::ScrollInfo>,
     /// Regions asked to be scrolled into view; applied once the event has been handled.
     pub(crate) reveals: Vec<(crate::element::ElementId, Rect)>,
+    /// Containers asked to follow the end of their content.
+    pub(crate) scroll_ends: Vec<crate::element::ElementId>,
     /// Pointer readings since the previous pointer event, oldest first.
     pub(crate) pointer_samples: Vec<crate::pointer::PointerSample>,
     /// The reading that belongs to the event being handled, when the platform gave one.
@@ -212,6 +214,7 @@ impl<'a> Cx<'a> {
             now: Instant::now(),
             scroll_info: Default::default(),
             reveals: Vec::new(),
+            scroll_ends: Vec::new(),
             pointer_samples: Vec::new(),
             pointer: None,
             close: false,
@@ -299,11 +302,10 @@ impl<'a> Cx<'a> {
     }
 
     /// Scrolls the container `id` down to the end of its content, however far that is after the
-    /// content changed this event; the horizontal position stays. Takes effect for the next frame.
+    /// content changed this event or tick; the horizontal position stays. Takes effect for the next
+    /// frame, so it also works for a container that is new in that frame.
     pub fn scroll_to_end(&mut self, id: impl std::hash::Hash) {
-        // A region far below any content: layout clamps the offset to the real end.
-        let x = self.scroll_offset(&id).0;
-        self.scroll_to_reveal(id, Rect::new(x, f32::MAX / 4., 0., 0.));
+        self.scroll_ends.push(crate::element::ElementId::new(id));
     }
 
     /// Scrolls the container `id` just enough that `region` (in the container's unscrolled content
