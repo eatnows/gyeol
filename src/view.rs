@@ -65,8 +65,8 @@ pub(crate) struct Host<S: View> {
     focus_visible: bool,
     /// The element a click started on. Anonymous elements fall back to their bounds.
     pressed: Option<ClickTarget>,
-    /// The span (and its element) a click started on, if it has an id.
-    pressed_span: Option<(ClickTarget, u64)>,
+    /// The span (its element and index in it) a click started on, if it has an id.
+    pressed_span: Option<(ClickTarget, usize)>,
     /// The element a mouse press is being dragged from.
     captured: Option<(Capture, MouseButton, u32)>,
 }
@@ -174,6 +174,10 @@ impl<S: View> App for Host<S> {
         let now = cx.now();
         self.state.tick(now, cx);
         let root = self.state.view(cx);
+        // Scroll requests made while ticking or building the view apply to this frame's layout, which
+        // clamps them to the content it now has (a log that grew in `tick` follows its end).
+        let reveals = std::mem::take(&mut cx.reveals);
+        self.apply_reveals(reveals);
         let (laid, scene, animating) = layout::layout_and_paint_at(
             root,
             cx.size(),
@@ -255,7 +259,7 @@ impl<S: View> Host<S> {
                     self.pressed = laid.click_target(pos).map(|i| click_target(laid, i));
                     self.pressed_span = laid
                         .span_at(pos, cx.shaper)
-                        .map(|(i, id)| (click_target(laid, i), id));
+                        .map(|(i, span, _)| (click_target(laid, i), span));
                     self.press = Some(pos);
                     // A click focuses the Tab stop under it (without the keyboard ring), or nothing.
                     self.focus = laid.focus_target(pos);
@@ -291,21 +295,22 @@ impl<S: View> Host<S> {
                 }
                 if button == MouseButton::Left {
                     let span = laid.span_at(pos, cx.shaper);
-                    let span_target = span.map(|(i, id)| (click_target(laid, i), id));
+                    let same_span = span.is_some_and(|(i, s, _)| {
+                        Some((click_target(laid, i), s)) == self.pressed_span
+                    });
                     let target = laid.click_target(pos);
-                    if let Some((i, id)) = span.filter(|_| span_target == self.pressed_span) {
-                        // A click on a span is the span's, not the card or button around it; a press that
-                        // started on a span and ended elsewhere clicks nothing.
-                        if let Some(handler) = laid.on_span_click(i) {
-                            handler(&mut self.state, cx, id);
-                        }
+                    // A click on a span is the span's, not the card or button around it.
+                    if let Some((i, _, id)) = span.filter(|_| same_span)
+                        && let Some(handler) = laid.on_span_click(i)
+                    {
+                        handler(&mut self.state, cx, id);
+                    // A press that started on a span and ended elsewhere clicks nothing.
                     } else if self.pressed_span.is_none()
                         && target.is_some()
                         && target.map(|i| click_target(laid, i)) == self.pressed
+                        && let Some(handler) = target.and_then(|i| laid.handler(i))
                     {
-                        if let Some(handler) = target.and_then(|i| laid.handler(i)) {
-                            handler(&mut self.state, cx);
-                        }
+                        handler(&mut self.state, cx);
                     }
                     self.pressed = None;
                     self.pressed_span = None;
