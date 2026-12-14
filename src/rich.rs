@@ -12,6 +12,7 @@ use crate::scene::Color;
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
+    /// The run's characters.
     pub text: String,
     /// CSS-style weight (`1..=1000`); the element's weight when `None`.
     pub weight: Option<u16>,
@@ -32,6 +33,7 @@ pub struct Span {
 }
 
 impl Span {
+    /// A run of `text` that looks like the text around it.
     pub fn new(text: impl Into<String>) -> Span {
         Span {
             text: text.into(),
@@ -46,6 +48,7 @@ impl Span {
         }
     }
 
+    /// Weight 700.
     pub fn bold(self) -> Span {
         self.weight(700)
     }
@@ -56,31 +59,37 @@ impl Span {
         self
     }
 
+    /// Slants the run.
     pub fn italic(mut self) -> Span {
         self.italic = true;
         self
     }
 
+    /// Sets the font family by name (`"Menlo"` for code).
     pub fn family(mut self, family: &'static str) -> Span {
         self.family = Some(family);
         self
     }
 
+    /// Sets the text color.
     pub fn color(mut self, color: Color) -> Span {
         self.color = Some(color);
         self
     }
 
+    /// Fills the area behind the run with `color`.
     pub fn background(mut self, color: Color) -> Span {
         self.background = Some(color);
         self
     }
 
+    /// Draws a line under the run.
     pub fn underline(mut self) -> Span {
         self.underline = true;
         self
     }
 
+    /// Draws a line through the run.
     pub fn strike(mut self) -> Span {
         self.strike = true;
         self

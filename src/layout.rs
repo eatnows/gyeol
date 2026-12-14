@@ -250,9 +250,9 @@ impl<S> Laid<S> {
             .find(|&i| self.nodes[i].on_click.is_some())
     }
 
-    /// The span with an id under `pos` in a rich text that wants span clicks: the element's index and
-    /// the span's id.
-    pub fn span_at(&self, pos: (f32, f32), shaper: &mut Shaper) -> Option<(usize, u64)> {
+    /// The span with an id under `pos` in a rich text that wants span clicks: the element's index, the
+    /// span's index in it and the span's id.
+    pub fn span_at(&self, pos: (f32, f32), shaper: &mut Shaper) -> Option<(usize, usize, u64)> {
         let i = self.topmost_at(pos)?;
         let node = &self.nodes[i];
         node.on_span_click.as_ref()?;
@@ -264,8 +264,7 @@ impl<S> Laid<S> {
             .span_runs(&node.spans, *style, wrap)
             .into_iter()
             .filter(|run| run.rect.contains(local))
-            .find_map(|run| node.spans[run.span].id)
-            .map(|id| (i, id))
+            .find_map(|run| node.spans[run.span].id.map(|id| (i, run.span, id)))
     }
 
     pub fn on_span_click(&self, index: usize) -> Option<&SpanHandler<S>> {

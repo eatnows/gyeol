@@ -666,6 +666,92 @@ mod tests {
         assert_eq!(host.state().clicked, [8, 8]);
     }
 
+    /// Two separate runs with the same id, an empty run, and a plain gap between: `[a][gap][]b`.
+    struct SameId {
+        clicked: Vec<u64>,
+        turned: bool,
+    }
+
+    fn same_id_spans() -> Vec<crate::Span> {
+        use crate::Span;
+        vec![
+            Span::new("AB").id(5),
+            Span::new(" a long gap between "),
+            Span::new(""),
+            Span::new("CD").id(5),
+        ]
+    }
+
+    impl View for SameId {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let rich = crate::rich_text(same_id_spans())
+                .text_size(16.)
+                .on_span_click(|s: &mut SameId, _, id| s.clicked.push(id));
+            div().child(
+                div()
+                    .w(300.)
+                    .child(if self.turned { rich.rotate(180.) } else { rich }),
+            )
+        }
+    }
+
+    fn same_id(turned: bool) -> TestHost<SameId> {
+        let state = SameId {
+            clicked: Vec::new(),
+            turned,
+        };
+        TestHost::new(state, (400., 300.))
+    }
+
+    #[test]
+    fn a_press_and_release_on_two_spans_that_share_an_id_is_not_a_click() {
+        let mut host = same_id(false);
+        let runs = Shaper::new().span_runs(&same_id_spans(), 16., None);
+        assert_eq!(
+            runs.iter().map(|r| r.span).collect::<Vec<_>>(),
+            [0, 1, 3],
+            "the empty span has no run, and the others keep their indices"
+        );
+        let (a, b) = (runs[0].rect, runs[2].rect);
+        host.mouse_down((a.x + 1., 10.));
+        host.mouse_up((b.x + 1., 10.));
+        assert!(host.state().clicked.is_empty());
+        host.click((b.x + 1., 10.));
+        assert_eq!(host.state().clicked, [5]);
+    }
+
+    #[test]
+    fn link_hit_areas_are_where_the_text_is_drawn() {
+        // Expectations that do not come from `span_runs`: the first link starts at the element's
+        // left edge, and nothing past the end of the text is a link.
+        let mut host = same_id(false);
+        host.click((1., 10.));
+        assert_eq!(
+            host.state().clicked,
+            [5],
+            "the first letter of the first link"
+        );
+        host.click((250., 10.));
+        host.click((290., 10.));
+        assert_eq!(host.state().clicked, [5], "blank space after the text");
+        host.click((1., 40.));
+        assert_eq!(host.state().clicked, [5], "below the line");
+    }
+
+    #[test]
+    fn a_turned_link_is_clicked_where_it_is_drawn() {
+        let mut host = same_id(true);
+        let runs = Shaper::new().span_runs(&same_id_spans(), 16., None);
+        let (b, line_h) = (runs[2].rect, Shaper::line_height(16.));
+        // Turned half a revolution about the middle of the element (300 wide, one line tall), the
+        // far end of the text is at the left edge and the text is upside down.
+        let turned = (300. - (b.x + b.w / 2.), line_h - line_h / 2.);
+        host.click(turned);
+        assert_eq!(host.state().clicked, [5]);
+        host.click((b.x + b.w / 2., line_h / 2.));
+        assert_eq!(host.state().clicked, [5], "the unturned place is empty now");
+    }
+
     struct ChangingButton {
         changed: bool,
         resize: bool,
@@ -1135,6 +1221,62 @@ mod tests {
             host.key(Key::Char("a".into()), Some("a"));
         }
         assert_eq!(host.scroll_offset("log").1, 0.);
+    }
+
+    /// A log fed from `tick`, as a timer-driven app does: one line per frame while `pending` lasts.
+    struct TickLog {
+        lines: usize,
+        pending: usize,
+    }
+
+    impl View for TickLog {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div().child(
+                div()
+                    .id("log")
+                    .h(100.)
+                    .overflow_y_scroll()
+                    .children((0..self.lines).map(|_| div().h(20.))),
+            )
+        }
+
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            if self.pending > 0 {
+                let at_end = cx.is_scrolled_to_end("log");
+                self.lines += 1;
+                self.pending -= 1;
+                if at_end {
+                    cx.scroll_to_end("log");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_log_fed_from_tick_follows_its_end_without_any_input_event() {
+        let mut host = TestHost::new(
+            TickLog {
+                lines: 0,
+                pending: 8,
+            },
+            (200., 300.),
+        );
+        for _ in 0..7 {
+            host.frame();
+        }
+        // 8 lines of 20px in a 100px log: 60px of overflow, the newest line in view.
+        assert_eq!(host.state().lines, 8);
+        assert_eq!(host.scroll_offset("log").1, 60.);
+        host.scroll((10., 10.), ScrollDelta::Pixels(0., 30.));
+        let away = host.scroll_offset("log").1;
+        host.state_mut().pending = 2;
+        host.frame();
+        host.frame();
+        assert_eq!(
+            host.scroll_offset("log").1,
+            away,
+            "a reader who scrolled up is left alone"
+        );
     }
 
     struct Slider {
