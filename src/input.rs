@@ -1,4 +1,5 @@
-//! A single-line text field: [`TextInput`] holds the editing state and [`text_input`] draws it.
+//! A text field: [`TextInput`] holds the editing state and [`text_input`] draws it. A field is a single
+//! line unless [`TextInput::set_multiline`] makes it a text area.
 //!
 //! The app keeps one [`TextInput`] per field in its state. Drawing and mouse handling go through the
 //! element returned by [`text_input`]; keyboard and input-method events are forwarded by the app from
@@ -25,6 +26,13 @@
 //! else (the fields' outside-press handlers) blurs it, so at most one field is focused. Keys only
 //! reach the focused field. Tab and Escape are reported as [`InputChange::Tab`] / [`InputChange::Escape`]
 //! for the app to act on (see [`cycle_focus`]).
+//!
+//! **Multiple lines.** `set_multiline(true)` turns a field into a text area: line breaks are kept when
+//! typing, pasting and composing, long lines wrap at the element's width, the element grows with its
+//! text (up to [`InputStyle::max_height`], then it scrolls and follows the caret), Up and Down move
+//! between lines keeping the column, and Home and End go to the start and end of the line. What Enter
+//! does is the app's choice ([`EnterKey`]): a chat box submits on Enter and breaks the line on
+//! Shift+Enter, a note field does the opposite. A masked field is always a single line.
 use std::{
     cell::Cell,
     rc::Rc,
@@ -36,13 +44,18 @@ use crate::{
     element::{Element, div, text},
     event::{Event, Ime, Key, Modifiers, NamedKey},
     scene::{Color, Rect},
-    shaper::{Shaper, TextStyle},
+    shaper::{self, Shaper, TextStyle, VisualLine},
     shell::Cx,
 };
 
 const BLINK: Duration = Duration::from_millis(530);
 /// Room after the text so the caret at the end is not clipped.
 const CARET_ROOM: f32 = 2.;
+/// What layout adds to an element's width before wrapping its text, so that a line that fits exactly
+/// does not wrap on rounding.
+const WRAP_SLACK: f32 = 0.5;
+/// How wide, as a share of the font size, a selected line break is drawn at the end of its line.
+const NEWLINE_WIDTH: f32 = 0.3;
 
 /// What a masked field draws for each character.
 const MASK: char = '•';
@@ -62,7 +75,18 @@ pub enum InputChange {
     Escape,
 }
 
-/// The state of one single-line text field: text, caret and selection, the input method's
+/// What Enter does in a [multiline](TextInput::set_multiline) field. A single-line field always
+/// submits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EnterKey {
+    /// Enter inserts a line break, and Cmd+Enter (Ctrl+Enter elsewhere) submits: a note or comment box.
+    #[default]
+    Newline,
+    /// Enter submits ([`InputChange::Submitted`]) and Shift+Enter inserts a line break: a chat box.
+    Submit,
+}
+
+/// The state of one text field (a single line unless [`TextInput::set_multiline`] says otherwise): text, caret and selection, the input method's
 /// provisional text, and whether the field has keyboard focus.
 ///
 /// All offsets are byte indices on `char` boundaries. Editing methods work without a window, so they
@@ -82,6 +106,14 @@ pub struct TextInput {
     ime_enabled: Cell<bool>,
     masked: bool,
     emacs_keys: bool,
+    multiline: bool,
+    enter: EnterKey,
+    /// The width the text was last laid out at in a multiline field (events need it to find lines).
+    wrap: Cell<Option<f32>>,
+    /// The caret sits at the end of a soft-wrapped line rather than at the start of the next one.
+    upstream: bool,
+    /// The column Up and Down aim for, so a short line in between does not lose it.
+    goal_x: Option<f32>,
 }
 
 impl Default for TextInput {
@@ -107,6 +139,11 @@ impl TextInput {
             ime_enabled: Cell::new(false),
             masked: false,
             emacs_keys: true,
+            multiline: false,
+            enter: EnterKey::default(),
+            wrap: Cell::new(None),
+            upstream: false,
+            goal_x: None,
         }
     }
 
@@ -140,6 +177,45 @@ impl TextInput {
     /// Whether Ctrl+A and Ctrl+E move to the line start and end (see [`TextInput::set_emacs_keys`]).
     pub fn emacs_keys(&self) -> bool {
         self.emacs_keys
+    }
+
+    /// Makes the field a text area (off by default): line breaks are kept, long lines wrap at the
+    /// field's width, and Up and Down move between lines. See [`EnterKey`] for what Enter does and
+    /// [`InputStyle::max_height`] for how tall the field may grow. Turning it off again removes the line
+    /// breaks from the text. A [masked](Self::set_masked) field stays a single line.
+    pub fn set_multiline(&mut self, multiline: bool) {
+        self.multiline = multiline;
+        if !multiline && self.text.contains(['\n', '\r']) {
+            let text = std::mem::take(&mut self.text);
+            self.set_text(text);
+        }
+    }
+
+    /// Whether the field is drawn and edited as several lines (see [`TextInput::set_multiline`]).
+    pub fn is_multiline(&self) -> bool {
+        self.multiline && !self.masked
+    }
+
+    /// Chooses what Enter does in a multiline field ([`EnterKey::Newline`] by default).
+    pub fn set_enter_key(&mut self, enter: EnterKey) {
+        self.enter = enter;
+    }
+
+    pub fn enter_key(&self) -> EnterKey {
+        self.enter
+    }
+
+    /// `s` with what the field cannot hold dropped: control characters, and line breaks unless it is
+    /// multiline (where `\r\n` and `\r` become `\n`).
+    fn sanitize(&self, s: &str) -> String {
+        if !self.is_multiline() {
+            return single_line(s);
+        }
+        s.replace("\r\n", "\n")
+            .chars()
+            .map(|c| if c == '\r' { '\n' } else { c })
+            .filter(|&c| c == '\n' || !c.is_control())
+            .collect()
     }
 
     /// `s` as drawn: itself, or one bullet per character when masked.
@@ -247,9 +323,10 @@ impl TextInput {
 
     /// Replaces the text; the caret goes to the end and the selection and composition are dropped.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = single_line(&text.into());
+        self.text = self.sanitize(&text.into());
         self.caret = self.text.len();
         self.anchor = self.caret;
+        self.settle();
         self.preedit.clear();
         self.revision += 1;
     }
@@ -258,16 +335,25 @@ impl TextInput {
         self.set_text("");
     }
 
+    /// Forgets where the caret was heading (its column for Up and Down, the end of a wrapped line):
+    /// every move and edit that does not set them again calls this.
+    fn settle(&mut self) {
+        self.upstream = false;
+        self.goal_x = None;
+    }
+
     fn replace(&mut self, a: usize, b: usize, with: &str) {
         self.text.replace_range(a..b, with);
         self.caret = a + with.len();
         self.anchor = self.caret;
+        self.settle();
         self.revision += 1;
     }
 
-    /// Types `s` at the caret, replacing the selection. Line breaks and other control characters are dropped.
+    /// Types `s` at the caret, replacing the selection. Control characters are dropped, and so are line
+    /// breaks unless the field is [multiline](Self::set_multiline).
     pub fn insert(&mut self, s: &str) {
-        let s = single_line(s);
+        let s = self.sanitize(s);
         let (a, b) = self.selection();
         if s.is_empty() && a == b {
             return;
@@ -311,11 +397,19 @@ impl TextInput {
         self.replace(self.caret, to, "");
     }
 
-    /// Deletes everything before the caret (Cmd+Backspace).
+    /// Deletes everything before the caret on its line (Cmd+Backspace); at the start of a line, the
+    /// line break before it. A single-line field has one line, so this clears everything before the caret.
     pub fn delete_to_start(&mut self) {
-        if !self.delete_selection() {
-            self.replace(0, self.caret, "");
+        if self.delete_selection() {
+            return;
         }
+        let start = self.line_start(self.caret);
+        let from = if start == self.caret {
+            self.prev(self.caret)
+        } else {
+            start
+        };
+        self.replace(from, self.caret, "");
     }
 
     // ---- moving and selecting ----------------------------------------------------------------
@@ -331,6 +425,7 @@ impl TextInput {
         if !extend {
             self.anchor = index;
         }
+        self.settle();
     }
 
     /// Left arrow. Without `extend`, a selection collapses to its start first.
@@ -357,19 +452,34 @@ impl TextInput {
         self.move_to(to, extend);
     }
 
-    /// Moves the caret to the start of the text (the field is a single line, so this is the line start).
+    /// Moves the caret to the start of its line: the text between line breaks, which is all of it in a
+    /// single-line field. A wrapped line is not split here (the layout is not known); [`TextInput::event`]
+    /// moves to the start of the line as drawn.
     pub fn move_home(&mut self, extend: bool) {
-        self.move_to(0, extend);
+        self.move_to(self.line_start(self.caret), extend);
     }
 
-    /// Moves the caret to the end of the text (the field is a single line, so this is the line end).
+    /// Moves the caret to the end of its line (see [`TextInput::move_home`]).
     pub fn move_end(&mut self, extend: bool) {
-        self.move_to(self.text.len(), extend);
+        self.move_to(self.line_end(self.caret), extend);
+    }
+
+    /// Start of the line (between line breaks) holding `index`.
+    fn line_start(&self, index: usize) -> usize {
+        self.text[..index].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    /// End of the line (before its line break) holding `index`.
+    fn line_end(&self, index: usize) -> usize {
+        self.text[index..]
+            .find('\n')
+            .map_or(self.text.len(), |i| index + i)
     }
 
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.caret = self.text.len();
+        self.settle();
     }
 
     /// Selects the word around byte `index` (double click).
@@ -377,6 +487,15 @@ impl TextInput {
         let (a, b) = self.word_at(index);
         self.anchor = a;
         self.caret = b;
+        self.settle();
+    }
+
+    /// Selects the line (between line breaks) around byte `index` (triple click in a multiline field).
+    pub fn select_line_at(&mut self, index: usize) {
+        let index = index.min(self.text.len());
+        self.anchor = self.line_start(index);
+        self.caret = self.line_end(index);
+        self.settle();
     }
 
     /// The word around `index`; just after a word still picks that word, in whitespace it is empty.
@@ -487,7 +606,7 @@ impl TextInput {
                 if self.preedit.is_empty() && !text.is_empty() {
                     self.delete_selection();
                 }
-                self.preedit = single_line(&text);
+                self.preedit = self.sanitize(&text);
             }
             Ime::Commit(text) => {
                 self.preedit.clear();
@@ -498,8 +617,37 @@ impl TextInput {
 
     // ---- keyboard ----------------------------------------------------------------------------
 
+    /// Which end of its line a key moves the caret to (`false`: start, `true`: end), if it is one of the
+    /// keys that do: Home and End, Cmd+Left and Cmd+Right, and Ctrl+A and Ctrl+E on macOS.
+    fn line_edge(&self, key: &Key, mods: Modifiers) -> Option<bool> {
+        let emacs = |c: &str, letter: &str| {
+            self.emacs_keys && mods.ctrl && !mods.command() && c.eq_ignore_ascii_case(letter)
+        };
+        match key {
+            Key::Named(NamedKey::Home) if !mods.command() => Some(false),
+            Key::Named(NamedKey::End) if !mods.command() => Some(true),
+            Key::Named(NamedKey::ArrowLeft) if mods.command() => Some(false),
+            Key::Named(NamedKey::ArrowRight) if mods.command() => Some(true),
+            Key::Char(c) if emacs(c, "a") => Some(false),
+            Key::Char(c) if emacs(c, "e") => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Whether Enter breaks the line (rather than submits) with `mods` held, in a multiline field.
+    fn enter_breaks_line(&self, mods: Modifiers) -> bool {
+        match self.enter {
+            EnterKey::Submit => mods.shift,
+            EnterKey::Newline => !mods.command(),
+        }
+    }
+
     /// Keyboard editing. `text` is what the key types. While an input method is composing it owns
     /// the keyboard, so keys are ignored here.
+    ///
+    /// This does not know how a multiline field is laid out, so there Home and End go to the start and
+    /// end of the line between line breaks, and Up and Down do nothing; [`TextInput::event`] handles
+    /// those keys on the lines as drawn.
     pub fn key(&mut self, key: &Key, text: Option<&str>, mods: Modifiers, cx: &Cx) -> InputChange {
         if self.is_composing() {
             return InputChange::None;
@@ -511,17 +659,36 @@ impl TextInput {
             mods.ctrl
         };
         let shift = mods.shift;
+        let multi = self.is_multiline();
+        if let Some(end) = self.line_edge(key, mods) {
+            if end {
+                self.move_end(shift);
+            } else {
+                self.move_home(shift);
+            }
+            return InputChange::None;
+        }
         match key {
+            Key::Named(NamedKey::Enter) if multi && self.enter_breaks_line(mods) => {
+                self.insert("\n")
+            }
             Key::Named(NamedKey::Enter) => return InputChange::Submitted,
             Key::Named(NamedKey::Tab) => return InputChange::Tab { back: shift },
             Key::Named(NamedKey::Escape) => return InputChange::Escape,
             Key::Named(NamedKey::Backspace) if mods.command() => self.delete_to_start(),
             Key::Named(NamedKey::Backspace) => self.backspace(word),
             Key::Named(NamedKey::Delete) => self.delete(word),
-            Key::Named(NamedKey::ArrowLeft) if mods.command() => self.move_home(shift),
-            Key::Named(NamedKey::ArrowRight) if mods.command() => self.move_end(shift),
             Key::Named(NamedKey::ArrowLeft) => self.move_left(word, shift),
             Key::Named(NamedKey::ArrowRight) => self.move_right(word, shift),
+            // The start and end of the whole text.
+            Key::Named(NamedKey::Home | NamedKey::ArrowUp) if multi && mods.command() => {
+                self.move_to(0, shift)
+            }
+            Key::Named(NamedKey::End | NamedKey::ArrowDown) if multi && mods.command() => {
+                self.move_to(self.text.len(), shift)
+            }
+            // Between lines: needs the layout, see `TextInput::event`.
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if multi => {}
             Key::Named(NamedKey::Home | NamedKey::ArrowUp) => self.move_home(shift),
             Key::Named(NamedKey::End | NamedKey::ArrowDown) => self.move_end(shift),
             Key::Char(c) if mods.command() => match c.to_ascii_lowercase().as_str() {
@@ -531,24 +698,6 @@ impl TextInput {
                 "v" => self.paste(cx),
                 _ => {}
             },
-            // Emacs-style line start and end, as in every macOS text field. (Elsewhere Ctrl is the
-            // shortcut modifier, so Ctrl+A is select all above.)
-            Key::Char(c)
-                if self.emacs_keys
-                    && mods.ctrl
-                    && !mods.command()
-                    && c.eq_ignore_ascii_case("a") =>
-            {
-                self.move_home(shift)
-            }
-            Key::Char(c)
-                if self.emacs_keys
-                    && mods.ctrl
-                    && !mods.command()
-                    && c.eq_ignore_ascii_case("e") =>
-            {
-                self.move_end(shift)
-            }
             _ if mods.command() => {}
             _ => {
                 if let Some(t) = text {
@@ -561,6 +710,29 @@ impl TextInput {
         } else {
             InputChange::None
         }
+    }
+
+    /// Handles the keys of a multiline field that depend on how its text wraps: Up and Down, and Home,
+    /// End and their equivalents. Says whether `key` was one of them.
+    fn layout_key(&mut self, key: &Key, cx: &mut Cx) -> bool {
+        if !self.is_multiline() || self.is_composing() {
+            return false;
+        }
+        let (mods, shift) = (cx.modifiers, cx.modifiers.shift);
+        if let Some(end) = self.line_edge(key, mods) {
+            if end {
+                self.move_line_end(cx, shift);
+            } else {
+                self.move_line_start(cx, shift);
+            }
+            return true;
+        }
+        match key {
+            Key::Named(NamedKey::ArrowUp) if !mods.command() => self.move_up(cx, shift),
+            Key::Named(NamedKey::ArrowDown) if !mods.command() => self.move_down(cx, shift),
+            _ => return false,
+        }
+        true
     }
 
     /// Feeds one event to the field; call it from [`View::event`](crate::View::event) for every field.
@@ -578,7 +750,13 @@ impl TextInput {
         }
         let before = self.revision;
         let change = match event {
-            Event::KeyDown { key, text, .. } => self.key(key, text.as_deref(), cx.modifiers, cx),
+            Event::KeyDown { key, text, .. } => {
+                if self.layout_key(key, cx) {
+                    InputChange::None
+                } else {
+                    self.key(key, text.as_deref(), cx.modifiers, cx)
+                }
+            }
             Event::Ime(ime) => {
                 self.ime(ime.clone());
                 if self.revision != before {
@@ -615,11 +793,99 @@ impl TextInput {
         )
     }
 
-    /// Scrolls the field horizontally so the caret is visible once the next frame is laid out.
+    /// Where the caret is drawn in the field's unscrolled content: `(x, top of its line)`.
+    fn caret_point(&self, shaper: &mut Shaper) -> (f32, f32) {
+        if !self.is_multiline() {
+            return (self.caret_x(shaper), 0.);
+        }
+        let lines = self.lines(shaper);
+        let (x, y, _) = shaper::caret_point(&lines, self.caret + self.preedit.len(), self.upstream);
+        (x, y)
+    }
+
+    /// Notes the width the field was laid out at, which decides where its lines wrap. The latest layout
+    /// knows it; before the first one lines break only at line breaks.
+    fn sync_wrap(&self, cx: &Cx) {
+        if self.is_multiline() {
+            let width = cx.viewport(self.scroll_id()).map(|(w, _)| w + WRAP_SLACK);
+            self.wrap.set(width);
+        }
+    }
+
+    /// The lines of the drawn text (multiline fields are never masked, so these are the text's bytes).
+    fn lines(&self, shaper: &mut Shaper) -> Vec<VisualLine> {
+        shaper.visual_lines(&self.shown(), self.style.get(), self.wrap.get())
+    }
+
+    /// Up arrow in a multiline field: one line up, aiming for the column the caret started in; from the
+    /// first line, to the start of the text. A no-op in a single-line field.
+    pub fn move_up(&mut self, cx: &mut Cx, extend: bool) {
+        self.move_vertical(cx, false, extend);
+    }
+
+    /// Down arrow in a multiline field: one line down, aiming for the column the caret started in; from
+    /// the last line, to the end of the text. A no-op in a single-line field.
+    pub fn move_down(&mut self, cx: &mut Cx, extend: bool) {
+        self.move_vertical(cx, true, extend);
+    }
+
+    /// Moves the caret to the start of the line as drawn, wrapped lines included (Home). In a
+    /// single-line field this is [`TextInput::move_home`].
+    pub fn move_line_start(&mut self, cx: &mut Cx, extend: bool) {
+        if !self.is_multiline() {
+            return self.move_home(extend);
+        }
+        self.sync_wrap(cx);
+        let lines = self.lines(cx.shaper);
+        let line = &lines[shaper::line_at(&lines, self.caret, self.upstream)];
+        self.move_to(line.start, extend);
+    }
+
+    /// Moves the caret to the end of the line as drawn (End). In a single-line field this is
+    /// [`TextInput::move_end`].
+    pub fn move_line_end(&mut self, cx: &mut Cx, extend: bool) {
+        if !self.is_multiline() {
+            return self.move_end(extend);
+        }
+        self.sync_wrap(cx);
+        let lines = self.lines(cx.shaper);
+        let line = &lines[shaper::line_at(&lines, self.caret, self.upstream)];
+        let (end, soft) = (line.end, !line.hard_end);
+        self.move_to(end, extend);
+        // The end of a wrapped line is also the start of the next one: stay on this line.
+        self.upstream = soft;
+    }
+
+    fn move_vertical(&mut self, cx: &mut Cx, down: bool, extend: bool) {
+        if !self.is_multiline() {
+            return;
+        }
+        self.sync_wrap(cx);
+        let lines = self.lines(cx.shaper);
+        let (x, ..) = shaper::caret_point(&lines, self.caret, self.upstream);
+        let goal = self.goal_x.unwrap_or(x);
+        let at = shaper::line_at(&lines, self.caret, self.upstream);
+        let next = if down {
+            lines.get(at + 1)
+        } else {
+            at.checked_sub(1).and_then(|i| lines.get(i))
+        };
+        let (to, upstream) = match next {
+            Some(line) => shaper::hit_point(&lines, goal, line.top + line.height / 2.),
+            None => (if down { self.text.len() } else { 0 }, false),
+        };
+        self.move_to(to, extend);
+        self.upstream = upstream;
+        self.goal_x = next.map(|_| goal);
+    }
+
+    /// Scrolls the field so the caret is visible once the next frame is laid out: sideways in a
+    /// single-line field, up and down in a multiline one.
     fn reveal_caret(&self, cx: &mut Cx) {
-        let x = self.caret_x(cx.shaper);
+        self.sync_wrap(cx);
+        let (x, y) = self.caret_point(cx.shaper);
         let h = Shaper::line_height(self.style.get().size);
-        cx.scroll_to_reveal(self.scroll_id(), Rect::new(x, 0., CARET_ROOM, h));
+        cx.scroll_to_reveal(self.scroll_id(), Rect::new(x, y, CARET_ROOM, h));
     }
 
     fn caret_on(&self, blink: bool) -> bool {
@@ -677,6 +943,10 @@ pub struct InputStyle {
     pub caret: Color,
     /// Blink the caret (needs redraws every half second while focused). Off keeps it solid.
     pub blink: bool,
+    /// The most a multiline field grows to; past it the text scrolls inside. `None`: no limit.
+    pub max_height: Option<f32>,
+    /// A scroll thumb for a multiline field whose text is taller than [`InputStyle::max_height`].
+    pub scrollbar: Option<Color>,
 }
 
 impl InputStyle {
@@ -689,6 +959,8 @@ impl InputStyle {
             selection: Color::hex(0x3b82f6).with_alpha(0.3),
             caret: Color::hex(0x14202b),
             blink: true,
+            max_height: None,
+            scrollbar: None,
         }
     }
 
@@ -728,16 +1000,34 @@ impl InputStyle {
         self.blink = on;
         self
     }
+
+    /// Limits how tall a [multiline](TextInput::set_multiline) field grows (logical pixels, the text
+    /// area only, without the padding of the element around it). Taller text scrolls inside the field,
+    /// which follows the caret. A single-line field ignores it.
+    pub fn max_height(mut self, px: f32) -> Self {
+        self.max_height = Some(px);
+        self
+    }
+
+    /// Draws a scroll thumb in `color` when a multiline field's text overflows its
+    /// [`max_height`](Self::max_height).
+    pub fn scrollbar(mut self, color: Color) -> Self {
+        self.scrollbar = Some(color);
+        self
+    }
 }
 
-/// Draws `input` as one line of text with its selection, caret, composition underline and
-/// placeholder, scrolling sideways when the text is wider than the element. The element is as tall as
-/// a line; give it a width (`.w(..)`, `.grow()`, or stretch it in a column) and wrap it in a styled
-/// `div` for background, border and padding.
+/// Draws `input` with its selection, caret, composition underline and placeholder.
+///
+/// A single-line field is one line of text that scrolls sideways when it is wider than the element;
+/// the element is as tall as a line. A [multiline](TextInput::set_multiline) field wraps its text at
+/// the element's width and is as tall as the text, up to [`InputStyle::max_height`], then scrolls up
+/// and down. Give the element a width (`.w(..)`, `.grow()`, or stretch it in a column) and wrap it in a
+/// styled `div` for background, border and padding.
 ///
 /// `field` finds this input inside the app state, for the mouse handlers: pressing focuses the field
-/// and puts the caret there (shift extends, double click selects a word, triple click everything),
-/// dragging selects, and pressing elsewhere blurs it.
+/// and puts the caret there (shift extends, double click selects a word, triple click everything, or
+/// the line in a multiline field), dragging selects, and pressing elsewhere blurs it.
 pub fn text_input<S: 'static>(
     input: &TextInput,
     style: &InputStyle,
@@ -748,41 +1038,70 @@ pub fn text_input<S: 'static>(
     let font = style.font;
     let line_h = Shaper::line_height(font.size);
     let id = input.scroll_id();
+    let multi = input.is_multiline();
+    if multi {
+        // The wrap width is the one the previous layout gave the element. While it keeps changing (the
+        // first frame, a resize) another frame follows, so the overlays below catch up.
+        let before = input.wrap.get();
+        input.sync_wrap(cx);
+        if input.wrap.get() != before {
+            cx.request_redraw_after(Duration::ZERO);
+        }
+    }
     let shown = input.shown();
-    let text_w = cx.shaper.width(&shown, font);
-    let caret_x = input.caret_x(cx.shaper);
+    let (caret_x, caret_y) = input.caret_point(cx.shaper);
+    let lines = multi.then(|| input.lines(cx.shaper));
 
-    let mut content = div().w(text_w + CARET_ROOM).h(line_h);
+    // Rectangles covering the display bytes `a..b`, one per line.
+    let rects = |cx: &mut Cx, a: usize, b: usize| -> Vec<Rect> {
+        match &lines {
+            Some(lines) => shaper::range_rects(lines, a, b, font.size * NEWLINE_WIDTH),
+            None => {
+                let (x0, x1) = (
+                    cx.shaper.caret_x(&shown, font, a),
+                    cx.shaper.caret_x(&shown, font, b),
+                );
+                vec![Rect::new(x0, 0., x1 - x0, line_h)]
+            }
+        }
+    };
+
+    let mut content = if let Some(lines) = &lines {
+        let height = lines.last().map_or(line_h, |l| l.top + l.height);
+        div().min_h(height)
+    } else {
+        div()
+            .w(cx.shaper.width(&shown, font) + CARET_ROOM)
+            .h(line_h)
+    };
     if input.is_composing() {
         // The composition is underlined; nothing else is selected while it runs.
-        let x0 = cx
-            .shaper
-            .caret_x(&shown, font, input.to_display(input.caret));
-        content = content.child(
-            div()
-                .absolute()
-                .left(x0)
-                .top(line_h - 3.)
-                .w((caret_x - x0).max(0.))
-                .h(1.5)
-                .bg(style.color),
-        );
+        let from = input.to_display(input.caret);
+        for r in rects(cx, from, from + input.display(&input.preedit).len()) {
+            content = content.child(
+                div()
+                    .absolute()
+                    .left(r.x)
+                    .top(r.y + line_h - 3.)
+                    .w(r.w.max(0.))
+                    .h(1.5)
+                    .bg(style.color),
+            );
+        }
     } else if input.focused && input.has_selection() {
         let (a, b) = input.selection();
-        let (x0, x1) = (
-            cx.shaper.caret_x(&shown, font, input.to_display(a)),
-            cx.shaper.caret_x(&shown, font, input.to_display(b)),
-        );
-        content = content.child(
-            div()
-                .absolute()
-                .left(x0)
-                .top(0.)
-                .w(x1 - x0)
-                .h(line_h)
-                .bg(style.selection)
-                .rounded(2.),
-        );
+        for r in rects(cx, input.to_display(a), input.to_display(b)) {
+            content = content.child(
+                div()
+                    .absolute()
+                    .left(r.x)
+                    .top(r.y)
+                    .w(r.w)
+                    .h(r.h)
+                    .bg(style.selection)
+                    .rounded(2.),
+            );
+        }
     }
     if shown.is_empty() {
         if !style.placeholder.is_empty() {
@@ -794,6 +1113,8 @@ pub fn text_input<S: 'static>(
                     .top(0.),
             );
         }
+    } else if multi {
+        content = content.child(text(shown).wrap_text());
     } else {
         content = content.child(text(shown));
     }
@@ -802,7 +1123,7 @@ pub fn text_input<S: 'static>(
             div()
                 .absolute()
                 .left(caret_x)
-                .top(2.)
+                .top(caret_y + 2.)
                 .w(1.5)
                 .h(line_h - 4.)
                 .bg(style.caret),
@@ -814,8 +1135,13 @@ pub fn text_input<S: 'static>(
             cx.set_ime_allowed(true);
         }
         if let Some(b) = cx.bounds(id) {
-            let scroll = cx.scroll_offset(id).0;
-            cx.set_ime_cursor_area(Rect::new(b.x + caret_x - scroll, b.y, 1., line_h));
+            let scroll = cx.scroll_offset(id);
+            cx.set_ime_cursor_area(Rect::new(
+                b.x + caret_x - scroll.0,
+                b.y + caret_y - scroll.1,
+                1.,
+                line_h,
+            ));
         }
         if style.blink && input.window_active {
             let period = BLINK.as_millis();
@@ -825,12 +1151,25 @@ pub fn text_input<S: 'static>(
         }
     }
 
+    // Where a press at `local` (relative to the element) lands in the text, and whether that is the
+    // end of a wrapped line.
+    fn hit(input: &TextInput, cx: &mut Cx, local: (f32, f32)) -> (usize, bool) {
+        input.sync_wrap(cx);
+        let scroll = cx.scroll_offset(input.scroll_id());
+        let (x, y) = (local.0 + scroll.0, local.1 + scroll.1);
+        if input.is_multiline() {
+            let lines = input.lines(cx.shaper);
+            shaper::hit_point(&lines, x, y)
+        } else {
+            let at = cx.shaper.hit(&input.display_text(), input.style.get(), x);
+            (input.from_display(at), false)
+        }
+    }
+
     let field = Rc::new(field);
     let (down, drag, outside) = (field.clone(), field.clone(), field);
     let mut root = div()
         .id(id)
-        .h(line_h)
-        .overflow_x_scroll()
         .cursor(crate::element::Cursor::Text)
         .text_size(font.size)
         .text_color(style.color)
@@ -838,12 +1177,14 @@ pub fn text_input<S: 'static>(
             let input = down(s);
             input.focus();
             input.preedit.clear();
-            let x = e.local.0 + cx.scroll_offset(input.scroll_id()).0;
-            let index =
-                input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
+            let (index, upstream) = hit(input, cx, e.local);
             match e.click_count {
-                1 => input.move_to(index, e.modifiers.shift),
+                1 => {
+                    input.move_to(index, e.modifiers.shift);
+                    input.upstream = upstream;
+                }
                 2 => input.select_word_at(index),
+                _ if input.is_multiline() => input.select_line_at(index),
                 _ => input.select_all(),
             }
             input.reveal_caret(cx);
@@ -853,10 +1194,9 @@ pub fn text_input<S: 'static>(
             if e.click_count != 1 {
                 return;
             }
-            let x = e.local.0 + cx.scroll_offset(input.scroll_id()).0;
-            let index =
-                input.from_display(cx.shaper.hit(&input.display_text(), input.style.get(), x));
+            let (index, upstream) = hit(input, cx, e.local);
             input.move_to(index, true);
+            input.upstream = upstream;
             input.restart_blink();
             input.reveal_caret(cx);
         })
@@ -867,6 +1207,18 @@ pub fn text_input<S: 'static>(
             }
         })
         .child(content);
+    root = if multi {
+        root = root.overflow_y_scroll();
+        if let Some(max) = style.max_height {
+            root = root.max_h(max);
+        }
+        if let Some(color) = style.scrollbar {
+            root = root.scrollbar(color);
+        }
+        root
+    } else {
+        root.h(line_h).overflow_x_scroll()
+    };
     if let Some(family) = font.family {
         root = root.text_family(family);
     }
@@ -1477,5 +1829,534 @@ mod tests {
         h.frame();
         let id = h.state().name.scroll_id();
         assert!(h.scroll_offset(id).0 > 0.);
+    }
+
+    // ---- multiple lines ----
+
+    mod multiline {
+        use super::*;
+
+        /// A 200 px wide text area at (20, 20); lines are 22 px tall.
+        struct Area {
+            input: TextInput,
+            max: Option<f32>,
+            submitted: u32,
+            seen: Cell<Option<Rect>>,
+        }
+
+        const SELECTION: Color = Color::hex(0xff0000);
+
+        impl View for Area {
+            fn view(&self, cx: &mut Cx) -> Element<Area> {
+                let mut style = InputStyle::new(16.).blink(false).selection(SELECTION);
+                if let Some(max) = self.max {
+                    style = style.max_height(max);
+                }
+                self.seen.set(cx.bounds(self.input.scroll_id()));
+                div().p(20.).child(div().w(200.).child(text_input(
+                    &self.input,
+                    &style,
+                    cx,
+                    |s: &mut Area| &mut s.input,
+                )))
+            }
+
+            fn event(&mut self, event: &Event, cx: &mut Cx) {
+                if self.input.event(event, cx) == InputChange::Submitted {
+                    self.submitted += 1;
+                }
+            }
+        }
+
+        /// 34 syllables: three lines in a 200 px field (14, 14 and 6 with the usual system font).
+        const KOREAN: &str = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보";
+
+        fn new_area(text: &str, max: Option<f32>) -> TestHost<Area> {
+            let mut input = TextInput::new();
+            input.set_multiline(true);
+            input.set_text(text);
+            TestHost::new(
+                Area {
+                    input,
+                    max,
+                    submitted: 0,
+                    seen: Cell::new(None),
+                },
+                (300., 400.),
+            )
+        }
+
+        /// A focused multiline field holding `text` with the caret at the end, laid out until its
+        /// width is known.
+        fn area(text: &str, max: Option<f32>) -> TestHost<Area> {
+            let mut h = new_area(text, max);
+            h.frame();
+            h.click((30., 30.));
+            h.state_mut().input.move_to(text.len(), false);
+            h.frame();
+            h.frame();
+            h
+        }
+
+        fn press(h: &mut TestHost<Area>, key: NamedKey) {
+            h.key(Key::Named(key), None);
+            h.frame();
+        }
+
+        fn press_with(h: &mut TestHost<Area>, mods: Modifiers, key: NamedKey) {
+            h.set_modifiers(mods);
+            press(h, key);
+            h.set_modifiers(Modifiers::default());
+        }
+
+        fn shift() -> Modifiers {
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            }
+        }
+
+        fn type_text(h: &mut TestHost<Area>, s: &str) {
+            for c in s.chars() {
+                let t = c.to_string();
+                h.key(Key::Char(t.clone()), Some(&t));
+            }
+            h.frame();
+        }
+
+        fn input(h: &TestHost<Area>) -> &TextInput {
+            &h.state().input
+        }
+
+        /// The lines the field's text is laid out in at its width.
+        fn lines_of(text: &str) -> Vec<VisualLine> {
+            Shaper::new().visual_lines(text, 16., Some(200.5))
+        }
+
+        fn selection_quads(h: &TestHost<Area>) -> Vec<Rect> {
+            h.scene()
+                .quads()
+                .filter(|q| q.background == SELECTION)
+                .map(|q| q.bounds)
+                .collect()
+        }
+
+        fn field_height(h: &TestHost<Area>) -> f32 {
+            h.state().seen.get().expect("laid out").h
+        }
+
+        #[test]
+        fn line_breaks_survive_typing_pasting_and_composing() {
+            let mut h = area("", None);
+            type_text(&mut h, "a");
+            press(&mut h, NamedKey::Enter);
+            type_text(&mut h, "b");
+            assert_eq!(input(&h).text(), "a\nb");
+            h.set_clipboard("x\r\ny\rz\tw");
+            h.set_modifiers(cmd());
+            h.key(Key::Char("v".into()), Some("v"));
+            h.set_modifiers(Modifiers::default());
+            assert_eq!(
+                input(&h).text(),
+                "a\nbx\ny\nzw",
+                "\\r\\n and \\r become one break, other control characters go"
+            );
+            h.ime(Ime::Preedit {
+                text: "한".into(),
+                cursor: None,
+            });
+            h.ime(Ime::Commit("한\n글".into()));
+            assert_eq!(input(&h).text(), "a\nbx\ny\nzw한\n글");
+            assert_eq!(input(&h).caret(), input(&h).text().len());
+        }
+
+        #[test]
+        fn the_enter_key_option_decides_between_a_line_break_and_submitting() {
+            let mut h = area("ab", None);
+            assert_eq!(input(&h).enter_key(), EnterKey::Newline, "the default");
+            press(&mut h, NamedKey::Enter);
+            assert_eq!((input(&h).text(), h.state().submitted), ("ab\n", 0));
+            press_with(&mut h, cmd(), NamedKey::Enter);
+            assert_eq!(h.state().submitted, 1, "Cmd+Enter submits");
+            assert_eq!(input(&h).text(), "ab\n", "and breaks no line");
+            press_with(&mut h, shift(), NamedKey::Enter);
+            assert_eq!(input(&h).text(), "ab\n\n", "Shift+Enter breaks the line");
+            assert_eq!(h.state().submitted, 1);
+
+            h.state_mut().input.set_enter_key(EnterKey::Submit);
+            press(&mut h, NamedKey::Enter);
+            assert_eq!(h.state().submitted, 2, "Enter submits");
+            assert_eq!(input(&h).text(), "ab\n\n");
+            press_with(&mut h, shift(), NamedKey::Enter);
+            assert_eq!(input(&h).text(), "ab\n\n\n", "Shift+Enter breaks the line");
+            assert_eq!(h.state().submitted, 2);
+        }
+
+        #[test]
+        fn a_single_line_or_masked_field_always_submits_and_never_breaks_lines() {
+            let mut h = area("ab", None);
+            h.state_mut().input.set_multiline(false);
+            h.state_mut().input.set_enter_key(EnterKey::Newline);
+            press_with(&mut h, shift(), NamedKey::Enter);
+            press(&mut h, NamedKey::Enter);
+            assert_eq!((input(&h).text(), h.state().submitted), ("ab", 2));
+            h.state_mut().input.set_multiline(true);
+            h.state_mut().input.set_masked(true);
+            assert!(!input(&h).is_multiline(), "masking wins over multiline");
+            press(&mut h, NamedKey::Enter);
+            h.state_mut().input.insert("c\nd");
+            assert_eq!((input(&h).text(), h.state().submitted), ("abcd", 3));
+        }
+
+        #[test]
+        fn turning_multiline_off_joins_the_lines() {
+            let mut t = TextInput::new();
+            t.set_multiline(true);
+            t.insert("a\nb\n");
+            assert_eq!(t.text(), "a\nb\n");
+            t.set_multiline(false);
+            assert_eq!(t.text(), "ab");
+            t.insert("x\ny");
+            assert_eq!(t.text(), "abxy");
+        }
+
+        #[test]
+        fn up_and_down_keep_the_column_across_short_and_blank_lines() {
+            let text = "abcdef\nab\n\nabcdef";
+            let mut h = area(text, None);
+            assert_eq!(input(&h).caret(), text.len());
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(input(&h).caret(), "abcdef\nab\n".len(), "the blank line");
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(
+                input(&h).caret(),
+                "abcdef\nab".len(),
+                "clamped to the short line"
+            );
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(
+                input(&h).caret(),
+                6,
+                "the column the caret started in is back"
+            );
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(input(&h).caret(), 0, "from the first line to the start");
+            press(&mut h, NamedKey::ArrowDown);
+            assert_eq!(input(&h).caret(), 7, "column 0 of the next line");
+            press(&mut h, NamedKey::ArrowDown);
+            press(&mut h, NamedKey::ArrowDown);
+            assert_eq!(input(&h).caret(), 11, "column 0 of the last line");
+            press(&mut h, NamedKey::ArrowDown);
+            assert_eq!(
+                input(&h).caret(),
+                text.len(),
+                "from the last line to the end"
+            );
+        }
+
+        #[test]
+        fn shift_up_and_down_extend_the_selection_by_lines() {
+            let mut h = area("one\ntwo\nthree", None);
+            press_with(&mut h, shift(), NamedKey::ArrowUp);
+            assert_eq!(input(&h).selected_text(), "\nthree");
+            press_with(&mut h, shift(), NamedKey::ArrowUp);
+            assert_eq!(input(&h).selected_text(), "\ntwo\nthree");
+            press_with(&mut h, shift(), NamedKey::ArrowDown);
+            assert_eq!(input(&h).selected_text(), "\nthree");
+            press(&mut h, NamedKey::ArrowUp);
+            assert!(!input(&h).has_selection(), "a plain arrow collapses it");
+        }
+
+        #[test]
+        fn home_and_end_go_to_the_ends_of_the_line_as_drawn() {
+            let mut h = area(KOREAN, None);
+            let lines = lines_of(KOREAN);
+            assert_eq!(lines.len(), 3);
+            press(&mut h, NamedKey::Home);
+            assert_eq!(input(&h).caret(), lines[2].start, "the last wrapped line");
+            // A click in the second line, then Home and End stay on that line.
+            h.click((30., 53.));
+            press(&mut h, NamedKey::Home);
+            assert_eq!(input(&h).caret(), lines[1].start);
+            press(&mut h, NamedKey::End);
+            assert_eq!(input(&h).caret(), lines[1].end);
+            assert_eq!(
+                h.ime_cursor_area().unwrap().y,
+                42.,
+                "the caret stays at the end of the second line, not the start of the third"
+            );
+            press(&mut h, NamedKey::Home);
+            assert_eq!(
+                input(&h).caret(),
+                lines[1].start,
+                "Home again: still that line"
+            );
+            press_with(&mut h, cmd(), NamedKey::ArrowDown);
+            assert_eq!(input(&h).caret(), KOREAN.len(), "Cmd+Down: end of the text");
+            press_with(&mut h, cmd(), NamedKey::ArrowUp);
+            assert_eq!(input(&h).caret(), 0, "Cmd+Up: start of the text");
+            press_with(&mut h, cmd(), NamedKey::ArrowRight);
+            assert_eq!(
+                input(&h).caret(),
+                lines[0].end,
+                "Cmd+Right: end of the first line"
+            );
+            press_with(&mut h, cmd(), NamedKey::ArrowLeft);
+            assert_eq!(input(&h).caret(), 0);
+            press_with(&mut h, shift(), NamedKey::End);
+            assert_eq!(input(&h).selection(), (0, lines[0].end));
+        }
+
+        #[test]
+        fn cmd_backspace_deletes_to_the_start_of_the_line() {
+            let mut h = area("one\ntwo three", None);
+            press_with(&mut h, cmd(), NamedKey::Backspace);
+            assert_eq!(input(&h).text(), "one\n");
+            press_with(&mut h, cmd(), NamedKey::Backspace);
+            assert_eq!(
+                input(&h).text(),
+                "one",
+                "at a line start it joins the lines"
+            );
+            press_with(&mut h, cmd(), NamedKey::Backspace);
+            assert_eq!(input(&h).text(), "");
+            press_with(&mut h, cmd(), NamedKey::Backspace);
+            assert_eq!(input(&h).text(), "", "nothing left: no panic");
+        }
+
+        #[test]
+        fn home_and_end_use_the_line_between_breaks_without_a_layout() {
+            let mut t = TextInput::new();
+            t.set_multiline(true);
+            t.set_text("ab\ncd\nef");
+            t.move_to(4, false);
+            t.move_home(false);
+            assert_eq!(t.caret(), 3);
+            t.move_end(true);
+            assert_eq!(t.selected_text(), "cd");
+            t.select_line_at(7);
+            assert_eq!(t.selected_text(), "ef");
+        }
+
+        #[test]
+        fn text_wraps_at_the_width_the_caret_math_uses() {
+            let h = area(KOREAN, None);
+            let t = h.scene().texts().find(|t| t.content == KOREAN).unwrap();
+            assert_eq!(t.wrap_width, Some(200.5));
+            assert_eq!(field_height(&h), 66., "three lines");
+        }
+
+        #[test]
+        fn clicks_land_on_the_wrapped_line_they_hit() {
+            let mut h = area(KOREAN, None);
+            let lines = lines_of(KOREAN);
+            h.click((30., 53.));
+            assert_eq!(
+                input(&h).caret(),
+                lines[1].start + "가".len(),
+                "10 px into the second line is past the middle of its first syllable"
+            );
+            h.click((30., 75.));
+            assert_eq!(input(&h).caret(), lines[2].start + "가".len());
+            h.click((30., 31.));
+            assert_eq!(input(&h).caret(), "가".len());
+            // Past the end of a wrapped line is that line's end, drawn on that line.
+            h.click((219., 31.));
+            assert_eq!(input(&h).caret(), lines[0].end);
+            assert_eq!(h.ime_cursor_area().unwrap().y, 20.);
+            // Past the end of the last line is the end of the text.
+            h.click((210., 75.));
+            assert_eq!(input(&h).caret(), KOREAN.len());
+        }
+
+        #[test]
+        fn dragging_selects_across_lines_and_highlights_each_one() {
+            let mut h = area(KOREAN, None);
+            h.mouse_down((30., 31.));
+            h.mouse_move((64., 75.));
+            h.mouse_up((64., 75.));
+            let lines = lines_of(KOREAN);
+            let (a, b) = input(&h).selection();
+            assert_eq!(a, "가".len());
+            assert_eq!(b, lines[2].start + "가나다".len());
+            let quads = selection_quads(&h);
+            assert_eq!(
+                quads.iter().map(|q| q.y).collect::<Vec<_>>(),
+                [20., 42., 64.]
+            );
+            let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+            assert!(
+                near(quads[0].x, 20. + lines[0].glyphs[1].2),
+                "from the second syllable"
+            );
+            assert!(
+                near(quads[0].x + quads[0].w, 20. + lines[0].width),
+                "to the end of the line"
+            );
+            assert!(near(quads[1].w, lines[1].width), "the middle line in full");
+            assert!(
+                near(quads[2].w, lines[2].glyphs[3].2),
+                "three syllables of the last"
+            );
+        }
+
+        #[test]
+        fn selected_blank_lines_show_and_triple_click_selects_a_line() {
+            let mut h = area("ab\n\ncd", None);
+            h.state_mut().input.select_all();
+            h.frame();
+            let quads = selection_quads(&h);
+            assert_eq!(
+                quads.iter().map(|q| q.y).collect::<Vec<_>>(),
+                [20., 42., 64.]
+            );
+            assert!(quads[1].w > 0., "an empty line still shows it is selected");
+            h.mouse_down_n((30., 64.), 3);
+            assert_eq!(input(&h).selected_text(), "cd");
+            h.mouse_down_n((30., 20.), 2);
+            assert_eq!(input(&h).selected_text(), "ab");
+        }
+
+        #[test]
+        fn the_field_grows_with_its_text_until_max_height_then_scrolls_with_the_caret() {
+            let mut h = area("1\n2", Some(66.));
+            let id = input(&h).scroll_id();
+            assert_eq!(field_height(&h), 44., "two lines");
+            press(&mut h, NamedKey::Enter);
+            type_text(&mut h, "3");
+            assert_eq!(field_height(&h), 66., "three lines fit exactly");
+            assert_eq!(h.scroll_offset(id).1, 0.);
+            press(&mut h, NamedKey::Enter);
+            type_text(&mut h, "4");
+            h.frame();
+            assert_eq!(field_height(&h), 66., "capped");
+            assert_eq!(
+                h.scroll_offset(id).1,
+                22.,
+                "scrolled one line to keep the caret in view"
+            );
+            press_with(&mut h, cmd(), NamedKey::ArrowUp);
+            h.frame();
+            assert_eq!(h.scroll_offset(id).1, 0., "back to the top with the caret");
+            for _ in 0..3 {
+                press(&mut h, NamedKey::ArrowDown);
+            }
+            assert_eq!(
+                h.scroll_offset(id).1,
+                22.,
+                "moving down only as far as needed"
+            );
+        }
+
+        #[test]
+        fn without_a_max_height_the_field_never_scrolls() {
+            let h = area("1\n2\n3\n4\n5", None);
+            assert_eq!(field_height(&h), 110.);
+            assert_eq!(h.scroll_offset(input(&h).scroll_id()).1, 0.);
+        }
+
+        #[test]
+        fn a_trailing_line_break_is_an_empty_last_line_for_the_caret() {
+            let mut h = area("a\n", None);
+            assert_eq!(field_height(&h), 44.);
+            let at = h.ime_cursor_area().unwrap();
+            assert_eq!((at.x, at.y), (20., 42.));
+            press(&mut h, NamedKey::Backspace);
+            assert_eq!(input(&h).text(), "a");
+            h.frame();
+            let at = h.ime_cursor_area().unwrap();
+            assert!(at.x > 20. && at.y == 20., "{at:?}");
+            assert_eq!(field_height(&h), 22.);
+        }
+
+        #[test]
+        fn a_composition_is_placed_on_the_line_it_is_typed_on() {
+            let mut h = area("ab\ncd", None);
+            h.ime(Ime::Preedit {
+                text: "하".into(),
+                cursor: None,
+            });
+            assert!(h.scene().texts().any(|t| t.content == "ab\ncd하"));
+            let at = h.ime_cursor_area().unwrap();
+            assert_eq!(at.y, 42., "second line");
+            assert!(at.x > 20. + 16., "after `cd` and the syllable: {at:?}");
+            h.ime(Ime::Commit("하".into()));
+            assert_eq!(input(&h).text(), "ab\ncd하");
+
+            // In wrapped text: on the last line, then in the middle of the second.
+            let mut h = area(KOREAN, None);
+            h.ime(Ime::Preedit {
+                text: "한".into(),
+                cursor: None,
+            });
+            let lines = lines_of(KOREAN);
+            let at = h.ime_cursor_area().unwrap();
+            let after = Shaper::new().width(&format!("{}한", &KOREAN[lines[2].start..]), 16.);
+            assert_eq!(at.y, 64., "the last line");
+            assert!(
+                (at.x - (20. + after)).abs() < 0.5,
+                "after the composed syllable: {at:?}"
+            );
+            h.ime(Ime::Preedit {
+                text: String::new(),
+                cursor: None,
+            });
+            h.state_mut()
+                .input
+                .move_to(lines[1].start + "가나".len(), false);
+            h.ime(Ime::Preedit {
+                text: "한".into(),
+                cursor: None,
+            });
+            let at = h.ime_cursor_area().unwrap();
+            let after = Shaper::new().width("가나한", 16.);
+            assert_eq!(at.y, 42., "the second line");
+            assert!((at.x - (20. + after)).abs() < 0.5, "{at:?}");
+        }
+
+        #[test]
+        fn emoji_and_mixed_text_move_by_whole_characters_across_wrapped_lines() {
+            let text = "😀😀😀😀😀😀😀😀😀😀😀😀 한글 abc 😀😀😀";
+            let mut h = area(text, None);
+            let lines = lines_of(text);
+            assert!(lines.len() >= 2, "{} lines", lines.len());
+            let mut at = vec![input(&h).caret()];
+            for _ in 0..lines.len() {
+                press(&mut h, NamedKey::ArrowUp);
+                at.push(input(&h).caret());
+            }
+            for _ in 0..=lines.len() {
+                press(&mut h, NamedKey::ArrowDown);
+                at.push(input(&h).caret());
+            }
+            assert!(
+                at.iter().all(|&i| text.is_char_boundary(i)),
+                "no caret inside a character: {at:?}"
+            );
+            assert_eq!(
+                at[lines.len()],
+                0,
+                "up from the first line reaches the start"
+            );
+            assert_eq!(*at.last().unwrap(), text.len(), "and down the end");
+            // Clicking each line lands inside that line, never beyond its last character.
+            for (n, line) in lines.iter().enumerate() {
+                h.click((219., 31. + 22. * n as f32));
+                let caret = input(&h).caret();
+                assert_eq!(caret, line.end, "past the end of line {n}");
+            }
+        }
+
+        #[test]
+        fn a_multiline_field_asks_for_another_frame_until_it_knows_its_width() {
+            let mut h = new_area("", None);
+            h.frame();
+            assert!(
+                h.next_wake().is_some(),
+                "the first frame has no width to wrap at"
+            );
+            h.advance(Duration::from_millis(1));
+            assert!(h.next_wake().is_none(), "settled once the width is known");
+        }
     }
 }

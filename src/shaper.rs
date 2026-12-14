@@ -105,6 +105,96 @@ fn attrs((family, weight, italic): &FontKey) -> Attrs<'_> {
     attrs
 }
 
+/// One laid-out line of text, as a caret sees it: a wrapped paragraph has several, and an empty paragraph
+/// (a blank line, or the one after a trailing `\n`) has one without glyphs. Offsets are byte indices into
+/// the whole text, positions are relative to the text's top-left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct VisualLine {
+    pub start: usize,
+    pub end: usize,
+    pub top: f32,
+    pub height: f32,
+    pub width: f32,
+    /// Each glyph's `(start, end, x, width)`.
+    pub glyphs: Vec<(usize, usize, f32, f32)>,
+    /// Whether this is the last line of its paragraph: a `\n` (or the end of the text) follows it, not
+    /// a soft wrap.
+    pub hard_end: bool,
+}
+
+impl VisualLine {
+    /// The x of the caret at `byte` on this line; positions inside a cluster snap to its start.
+    fn x_at(&self, byte: usize) -> f32 {
+        for &(start, end, x, _) in &self.glyphs {
+            if byte <= start || byte < end {
+                return x;
+            }
+        }
+        self.width
+    }
+}
+
+/// The index of the line the caret at `byte` is drawn on. Where a soft wrap puts one offset at the end
+/// of a line and the start of the next, the caret is on the next line unless `upstream` asks for the
+/// end of the first.
+pub(crate) fn line_at(lines: &[VisualLine], byte: usize, upstream: bool) -> usize {
+    let i = lines
+        .iter()
+        .rposition(|l| l.start <= byte)
+        .unwrap_or_default();
+    if upstream && i > 0 && lines[i].start == byte && !lines[i - 1].hard_end {
+        i - 1
+    } else {
+        i
+    }
+}
+
+/// Where the caret at `byte` is drawn: `(x, line top, line height)`.
+pub(crate) fn caret_point(lines: &[VisualLine], byte: usize, upstream: bool) -> (f32, f32, f32) {
+    let Some(line) = lines.get(line_at(lines, byte, upstream)) else {
+        return (0., 0., 0.);
+    };
+    let x = if upstream && byte == line.end && !line.hard_end {
+        line.width
+    } else {
+        line.x_at(byte)
+    };
+    (x, line.top, line.height)
+}
+
+/// The caret position closest to the point `(x, y)`, and whether it is the end of a soft-wrapped line
+/// (the `upstream` of [`line_at`]). A `y` above or below the text picks its first or last line.
+pub(crate) fn hit_point(lines: &[VisualLine], x: f32, y: f32) -> (usize, bool) {
+    let Some(line) = lines.iter().find(|l| y < l.top + l.height).or(lines.last()) else {
+        return (0, false);
+    };
+    for &(start, _, gx, w) in &line.glyphs {
+        if x < gx + w / 2. {
+            return (start, false);
+        }
+    }
+    (line.end, !line.hard_end)
+}
+
+/// Rectangles covering the bytes `a..b`, one per line they touch. A line break inside the range is
+/// drawn as `newline_w` of extra width at the end of its line, so selected blank lines show up.
+pub(crate) fn range_rects(lines: &[VisualLine], a: usize, b: usize, newline_w: f32) -> Vec<Rect> {
+    let mut rects = Vec::new();
+    for line in lines {
+        let (from, to) = (a.max(line.start), b.min(line.end));
+        let newline = line.hard_end && line.end >= a && line.end < b;
+        if from >= to && !newline {
+            continue;
+        }
+        let x0 = line.x_at(from.min(to));
+        let x1 = line.x_at(to.max(from)) + if newline { newline_w } else { 0. };
+        if x1 > x0 {
+            rects.push(Rect::new(x0, line.top, x1 - x0, line.height));
+        }
+    }
+    rects
+}
+
 /// Shapes text with system fonts (with per-script fallback) and answers measuring questions.
 ///
 /// Shaped text is cached while it keeps being used, so measuring the same string many times per
@@ -258,6 +348,42 @@ impl Shaper {
             }
         }
         text.len()
+    }
+
+    /// The lines `text` is laid out in when wrapped at `wrap` (none: only at `\n`), for placing a caret.
+    /// `text` may only break lines with `\n`.
+    pub(crate) fn visual_lines(
+        &mut self,
+        text: &str,
+        style: impl Into<TextStyle>,
+        wrap: Option<f32>,
+    ) -> Vec<VisualLine> {
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, &[], style.into(), wrap);
+        // Glyph offsets count from the start of their paragraph.
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        let mut lines = Vec::with_capacity(runs.len());
+        for (n, run) in runs.iter().enumerate() {
+            let base = starts.get(run.line_i).copied().unwrap_or(text.len());
+            let glyphs: Vec<_> = run
+                .glyphs
+                .iter()
+                .map(|g| (base + g.start, base + g.end, g.x, g.w))
+                .collect();
+            let start = glyphs.iter().map(|g| g.0).min().unwrap_or(base);
+            let end = glyphs.iter().map(|g| g.1).max().unwrap_or(base);
+            lines.push(VisualLine {
+                start,
+                end,
+                top: run.line_top,
+                height: run.line_height,
+                width: run.line_w,
+                glyphs,
+                hard_end: runs.get(n + 1).is_none_or(|next| next.line_i != run.line_i),
+            });
+        }
+        lines
     }
 
     pub(crate) fn begin_frame(&mut self) {
@@ -508,5 +634,123 @@ mod tests {
         ];
         let runs = shaper.span_runs(&mono, 16., None);
         assert!((runs[0].rect.w - runs[1].rect.w).abs() < 0.01);
+    }
+
+    // ---- lines ----
+
+    #[test]
+    fn blank_lines_and_a_trailing_newline_are_lines_of_their_own() {
+        let mut shaper = Shaper::new();
+        let text = "ab\n\ncd\n";
+        let lines = shaper.visual_lines(text, 16., None);
+        let spans: Vec<_> = lines.iter().map(|l| (l.start, l.end)).collect();
+        assert_eq!(spans, [(0, 2), (3, 3), (4, 6), (7, 7)]);
+        assert!(lines.iter().all(|l| l.hard_end && l.height == 22.));
+        let tops: Vec<f32> = lines.iter().map(|l| l.top).collect();
+        assert_eq!(tops, [0., 22., 44., 66.]);
+        // The caret after the last newline is on the empty last line, at its left edge.
+        assert_eq!(caret_point(&lines, text.len(), false), (0., 66., 22.));
+        assert_eq!(
+            caret_point(&lines, 3, false),
+            (0., 22., 22.),
+            "on the blank line"
+        );
+        let end_of_first = caret_point(&lines, 2, false);
+        assert_eq!(end_of_first.1, 0., "the end of a line stays on that line");
+        assert!(end_of_first.0 > 0.);
+    }
+
+    #[test]
+    fn an_empty_text_has_one_line() {
+        let mut shaper = Shaper::new();
+        let lines = shaper.visual_lines("", 16., None);
+        assert_eq!(caret_point(&lines, 0, false), (0., 0., 22.));
+        assert_eq!(hit_point(&lines, 40., 100.), (0, false));
+    }
+
+    #[test]
+    fn korean_wraps_between_syllables_and_clicks_map_back_to_bytes() {
+        let mut shaper = Shaper::new();
+        let text = "가나다라마바사아자차카타파하";
+        let lines = shaper.visual_lines(text, 16., Some(60.5));
+        assert!(lines.len() >= 3, "{} lines", lines.len());
+        assert!(
+            lines.iter().all(|l| l.width <= 60.5),
+            "no line is wider than the wrap"
+        );
+        // The lines tile the text, in whole syllables.
+        assert_eq!(lines[0].start, 0);
+        assert_eq!(lines.last().unwrap().end, text.len());
+        for pair in lines.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start);
+            assert!(text.is_char_boundary(pair[1].start));
+            assert!(!pair[0].hard_end);
+        }
+        // The break offset is drawn at the start of the next line, or at the end of the first one when upstream.
+        let brk = lines[1].start;
+        assert_eq!(caret_point(&lines, brk, false).1, lines[1].top);
+        assert_eq!(caret_point(&lines, brk, true).1, lines[0].top);
+        assert_eq!(caret_point(&lines, brk, true).0, lines[0].width);
+        // Every caret position maps back to itself through hit_point.
+        for (byte, _) in text.char_indices() {
+            if byte == brk {
+                continue;
+            }
+            let (x, y, h) = caret_point(&lines, byte, false);
+            assert_eq!(
+                hit_point(&lines, x + 0.5, y + h / 2.).0,
+                byte,
+                "byte {byte}"
+            );
+        }
+        // Below the text picks the last line, above it the first.
+        assert_eq!(hit_point(&lines, 0., 9999.).0, lines.last().unwrap().start);
+        assert_eq!(hit_point(&lines, 0., -50.).0, 0);
+        // Clicking past a wrapped line's end is the end of that line, not the start of the next.
+        assert_eq!(hit_point(&lines, 500., 5.), (lines[0].end, true));
+        assert_eq!(hit_point(&lines, 500., 9999.), (text.len(), false));
+    }
+
+    #[test]
+    fn emoji_and_mixed_width_text_wrap_on_character_boundaries() {
+        let mut shaper = Shaper::new();
+        let text = "😀😀😀😀😀😀😀😀😀😀 hello 한글😀";
+        let lines = shaper.visual_lines(text, 16., Some(70.));
+        assert!(lines.len() > 1);
+        for l in &lines {
+            assert!(text.is_char_boundary(l.start) && text.is_char_boundary(l.end));
+        }
+        assert_eq!(lines[0].start, 0);
+        assert_eq!(lines.last().unwrap().end, text.len());
+    }
+
+    #[test]
+    fn range_rects_cover_each_line_and_mark_selected_line_breaks() {
+        let mut shaper = Shaper::new();
+        let text = "ab\n\ncd";
+        let lines = shaper.visual_lines(text, 16., None);
+        let rects = range_rects(&lines, 1, 5, 4.);
+        assert_eq!(
+            rects.len(),
+            3,
+            "first line, the blank line, last line: {rects:?}"
+        );
+        assert_eq!(
+            rects.iter().map(|r| r.y).collect::<Vec<_>>(),
+            [0., 22., 44.]
+        );
+        assert!(rects[0].x > 0., "starts after the `a`");
+        assert_eq!(
+            rects[1],
+            Rect::new(0., 22., 4., 22.),
+            "a blank line is only its break"
+        );
+        assert_eq!(rects[2].x, 0.);
+        assert!(range_rects(&lines, 2, 2, 4.).is_empty());
+        assert_eq!(
+            range_rects(&lines, 0, 2, 4.).len(),
+            1,
+            "stopping before the newline does not select it"
+        );
     }
 }
