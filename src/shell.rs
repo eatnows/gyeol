@@ -9,15 +9,18 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime as WinitIme, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key as WinitKey, ModifiersState, NamedKey as WinitNamedKey},
+    keyboard::{
+        Key as WinitKey, KeyCode as WinitKeyCode, ModifiersState, NamedKey as WinitNamedKey,
+        PhysicalKey as WinitPhysicalKey,
+    },
     window::{Window, WindowId},
 };
 
 use crate::{
     error::{Result, err},
     event::{
-        Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme,
-        modifiers_event,
+        Event, Ime, Key, KeyCode, Modifiers, MouseButton, NamedKey, PhysicalKey, ScrollDelta,
+        SystemTheme, modifiers_event,
     },
     renderer::{Acquired, Renderer},
     scene::{Rect, Scene},
@@ -996,6 +999,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let key = key(&event.logical_key);
+                let physical = physical_key(&event.physical_key);
                 match event.state {
                     ElementState::Pressed => {
                         let text = event
@@ -1005,11 +1009,12 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                             .map(str::to_string);
                         self.dispatch(Event::KeyDown {
                             key,
+                            physical,
                             text,
                             repeat: event.repeat,
                         });
                     }
-                    ElementState::Released => self.dispatch(Event::KeyUp { key }),
+                    ElementState::Released => self.dispatch(Event::KeyUp { key, physical }),
                 }
             }
             WindowEvent::Ime(ime) => match ime {
@@ -1089,6 +1094,37 @@ fn modifiers(state: ModifiersState) -> Modifiers {
     }
 }
 
+/// Every [`KeyCode`] and the winit key code it comes from. The names are the same on both sides. Handed to a
+/// macro so the conversion and its test cannot disagree about the list.
+macro_rules! key_codes {
+    ($macro:ident) => {
+        $macro! {
+        KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU
+        KeyV KeyW KeyX KeyY KeyZ Digit0 Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Backquote
+        Backslash BracketLeft BracketRight Comma Equal Minus Period Quote Semicolon Slash IntlBackslash IntlRo
+        IntlYen Backspace CapsLock ContextMenu Enter Space Tab Escape ShiftLeft ShiftRight ControlLeft
+        ControlRight AltLeft AltRight SuperLeft SuperRight Fn Lang1 Lang2 Convert NonConvert KanaMode ArrowLeft
+        ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Insert Delete Help NumLock Numpad0 Numpad1 Numpad2
+        Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 Numpad8 Numpad9 NumpadAdd NumpadSubtract NumpadMultiply
+        NumpadDivide NumpadDecimal NumpadEnter NumpadEqual NumpadComma PrintScreen ScrollLock Pause F1 F2 F3 F4
+        F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24
+        }
+    };
+}
+
+fn physical_key(key: &WinitPhysicalKey) -> PhysicalKey {
+    macro_rules! convert {
+        ($($name:ident)*) => {
+            match key {
+                $(WinitPhysicalKey::Code(WinitKeyCode::$name) => PhysicalKey::Code(KeyCode::$name),)*
+                // Keys outside the list, and keys the system could not name.
+                _ => PhysicalKey::Unidentified,
+            }
+        };
+    }
+    key_codes!(convert)
+}
+
 fn key(key: &WinitKey) -> Key {
     match key {
         WinitKey::Character(s) => Key::Char(s.to_string()),
@@ -1159,6 +1195,62 @@ mod tests {
         }
         maps!(Insert PrintScreen ContextMenu Pause ScrollLock);
         maps!(F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24);
+    }
+
+    #[test]
+    fn every_listed_winit_key_code_maps_to_the_same_named_key_code() {
+        macro_rules! maps {
+            ($($name:ident)*) => {
+                $(assert_eq!(
+                    physical_key(&WinitPhysicalKey::Code(WinitKeyCode::$name)),
+                    PhysicalKey::Code(KeyCode::$name),
+                    stringify!($name)
+                );)*
+                // No wildcard: adding a `KeyCode` without listing it in `key_codes!` stops this compiling.
+                for code in [$(KeyCode::$name),*] {
+                    match code {
+                        $(KeyCode::$name => {})*
+                    }
+                }
+            };
+        }
+        key_codes!(maps);
+    }
+
+    #[test]
+    fn winit_keys_outside_the_list_and_native_codes_are_unidentified() {
+        use winit::keyboard::NativeKeyCode;
+        for code in [
+            WinitKeyCode::MediaPlayPause,
+            WinitKeyCode::AudioVolumeUp,
+            WinitKeyCode::F25,
+            WinitKeyCode::NumpadParenLeft,
+        ] {
+            assert_eq!(
+                physical_key(&WinitPhysicalKey::Code(code)),
+                PhysicalKey::Unidentified,
+                "{code:?}"
+            );
+        }
+        assert_eq!(
+            physical_key(&WinitPhysicalKey::Unidentified(NativeKeyCode::MacOS(0x7f))),
+            PhysicalKey::Unidentified
+        );
+    }
+
+    #[test]
+    fn left_and_right_modifier_keys_are_told_apart() {
+        let code = |c| physical_key(&WinitPhysicalKey::Code(c));
+        assert_ne!(
+            code(WinitKeyCode::ShiftLeft),
+            code(WinitKeyCode::ShiftRight)
+        );
+        assert_eq!(
+            code(WinitKeyCode::SuperRight),
+            PhysicalKey::Code(KeyCode::SuperRight)
+        );
+        // The logical key still does not name them: only the position does.
+        assert_eq!(key(&WinitKey::Named(WinitNamedKey::Shift)), Key::Other);
     }
 
     #[test]

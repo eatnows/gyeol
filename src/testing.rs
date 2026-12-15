@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     element::Cursor,
-    event::{Event, Ime, Key, Modifiers, MouseButton, ScrollDelta, SystemTheme},
+    event::{Event, Ime, Key, Modifiers, MouseButton, PhysicalKey, ScrollDelta, SystemTheme},
     pointer::PointerSample,
     scene::{Rect, Scene},
     shaper::Shaper,
@@ -473,9 +473,18 @@ impl<S: View> TestHost<S> {
         );
     }
 
+    /// Presses `key`; its [`physical`](Event::KeyDown::physical) key is [`PhysicalKey::Unidentified`]. Use
+    /// [`key_with`](Self::key_with) to say which key it was.
     pub fn key(&mut self, key: Key, text: Option<&str>) -> &Scene {
+        self.key_with(key, PhysicalKey::Unidentified, text)
+    }
+
+    /// Presses the key at `physical`, which types `key` under the layout being simulated, e.g.
+    /// `Key::Char("ㅁ".into())` on `PhysicalKey::Code(KeyCode::KeyA)`.
+    pub fn key_with(&mut self, key: Key, physical: PhysicalKey, text: Option<&str>) -> &Scene {
         self.event(Event::KeyDown {
             key,
+            physical,
             text: text.map(str::to_string),
             repeat: false,
         })
@@ -483,7 +492,12 @@ impl<S: View> TestHost<S> {
 
     /// Releases `key` (the counterpart of [`key`](Self::key)).
     pub fn key_up(&mut self, key: Key) -> &Scene {
-        self.event(Event::KeyUp { key })
+        self.key_up_with(key, PhysicalKey::Unidentified)
+    }
+
+    /// Releases the key at `physical` (the counterpart of [`key_with`](Self::key_with)).
+    pub fn key_up_with(&mut self, key: Key, physical: PhysicalKey) -> &Scene {
+        self.event(Event::KeyUp { key, physical })
     }
 
     pub fn ime(&mut self, ime: Ime) -> &Scene {
