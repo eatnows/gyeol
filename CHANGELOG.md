@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/eatnows/gyeol/compare/v0.4.0...v0.5.0) (2026-12-15)
+
+
+### Features
+
+* **testing:** add TestHost::key_up and TestHost::modifiers_changed ([3ef7e74](https://github.com/eatnows/gyeol/commit/3ef7e748c1deeb2dffd2d5edbf51e066c59040fc))
+
+
+### Bug Fixes
+
+* **testing:** skip an unchanged set in TestHost::modifiers_changed ([28b488b](https://github.com/eatnows/gyeol/commit/28b488b02831b720d0fccde8d7b53af08c257cec))
+
 ## [0.4.0](https://github.com/eatnows/gyeol/compare/v0.3.0...v0.4.0) (2026-12-14)
 
 
