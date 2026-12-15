@@ -957,12 +957,18 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
             }
             WindowEvent::ModifiersChanged(m) => {
                 let state = m.state();
-                self.modifiers = Modifiers {
+                let modifiers = Modifiers {
                     shift: state.shift_key(),
                     ctrl: state.control_key(),
                     alt: state.alt_key(),
                     logo: state.super_key(),
                 };
+                // Set before dispatching so the handler sees the same value in `Cx::modifiers`. winit also
+                // reports a change of which side (left or right) is held; the app only cares about the set.
+                if modifiers != self.modifiers {
+                    self.modifiers = modifiers;
+                    self.dispatch(Event::ModifiersChanged(modifiers));
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x as f32 / scale, position.y as f32 / scale);
