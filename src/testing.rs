@@ -281,10 +281,13 @@ impl<S: View> TestHost<S> {
     }
 
     /// Changes the held modifiers the way the shell does: [`Cx::modifiers`] gets the new value first, then
-    /// the app receives [`Event::ModifiersChanged`].
+    /// the app receives [`Event::ModifiersChanged`]. Like the shell, it sends nothing when the set is
+    /// already held.
     pub fn modifiers_changed(&mut self, modifiers: Modifiers) -> &Scene {
-        self.modifiers = modifiers;
-        self.event(Event::ModifiersChanged(modifiers))
+        match crate::event::modifiers_event(&mut self.modifiers, modifiers) {
+            Some(event) => self.event(event),
+            None => self.scene(),
+        }
     }
 
     /// Resizes the window and paints a frame.

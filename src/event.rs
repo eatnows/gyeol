@@ -211,6 +211,12 @@ mod tests {
         let mut host = TestHost::new(Watcher::default(), (100., 100.));
         host.modifiers_changed(shift);
         assert_eq!(host.state().seen, vec![(shift, shift)]);
+        host.modifiers_changed(shift);
+        assert_eq!(
+            host.state().seen.len(),
+            1,
+            "the same set again is not a change"
+        );
         host.modifiers_changed(Modifiers::default());
         assert_eq!(
             host.state().seen[1],
