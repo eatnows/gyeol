@@ -198,8 +198,40 @@ mod tests {
             ..Default::default()
         };
         let mut host = TestHost::new(Watcher::default(), (100., 100.));
-        host.set_modifiers(shift);
-        host.event(Event::ModifiersChanged(shift));
+        host.modifiers_changed(shift);
         assert_eq!(host.state().seen, vec![(shift, shift)]);
+        host.modifiers_changed(Modifiers::default());
+        assert_eq!(
+            host.state().seen[1],
+            (Modifiers::default(), Modifiers::default())
+        );
+    }
+
+    #[test]
+    fn set_modifiers_alone_does_not_notify_the_view() {
+        let mut host = TestHost::new(Watcher::default(), (100., 100.));
+        host.set_modifiers(Modifiers {
+            shift: true,
+            ..Default::default()
+        });
+        assert!(host.state().seen.is_empty());
+    }
+
+    #[test]
+    fn key_up_reaches_the_view() {
+        struct Keys(Vec<Key>);
+        impl View for Keys {
+            fn view(&self, _: &mut Cx) -> Element<Self> {
+                div()
+            }
+            fn event(&mut self, event: &Event, _: &mut Cx) {
+                if let Event::KeyUp { key } = event {
+                    self.0.push(key.clone());
+                }
+            }
+        }
+        let mut host = TestHost::new(Keys(Vec::new()), (100., 100.));
+        host.key_up(Key::Named(NamedKey::F5));
+        assert_eq!(host.state().0, vec![Key::Named(NamedKey::F5)]);
     }
 }

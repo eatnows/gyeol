@@ -274,8 +274,17 @@ impl<S: View> TestHost<S> {
         self.host.scroll_offset(crate::element::ElementId::new(id))
     }
 
+    /// Sets the held modifiers that [`Cx::modifiers`] reports, without telling the app. To also deliver
+    /// the [`Event::ModifiersChanged`] a real window sends, use [`modifiers_changed`](Self::modifiers_changed).
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
+    }
+
+    /// Changes the held modifiers the way the shell does: [`Cx::modifiers`] gets the new value first, then
+    /// the app receives [`Event::ModifiersChanged`].
+    pub fn modifiers_changed(&mut self, modifiers: Modifiers) -> &Scene {
+        self.modifiers = modifiers;
+        self.event(Event::ModifiersChanged(modifiers))
     }
 
     /// Resizes the window and paints a frame.
@@ -467,6 +476,11 @@ impl<S: View> TestHost<S> {
             text: text.map(str::to_string),
             repeat: false,
         })
+    }
+
+    /// Releases `key` (the counterpart of [`key`](Self::key)).
+    pub fn key_up(&mut self, key: Key) -> &Scene {
+        self.event(Event::KeyUp { key })
     }
 
     pub fn ime(&mut self, ime: Ime) -> &Scene {
