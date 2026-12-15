@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/eatnows/gyeol/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **event:** Event::KeyDown and Event::KeyUp gain a physical field; patterns without .. and code that builds these events must be updated.
+
+### Features
+
+* **event:** report the physical key with every key event ([4228fda](https://github.com/eatnows/gyeol/commit/4228fda83bf890dae5907ad46c2568d0d6b69eb3))
+
 ## [0.5.0](https://github.com/eatnows/gyeol/compare/v0.4.0...v0.5.0) (2026-12-15)
 
 
