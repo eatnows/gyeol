@@ -1097,8 +1097,69 @@ fn key(key: &WinitKey) -> Key {
             WinitNamedKey::End => Key::Named(NamedKey::End),
             WinitNamedKey::PageUp => Key::Named(NamedKey::PageUp),
             WinitNamedKey::PageDown => Key::Named(NamedKey::PageDown),
+            WinitNamedKey::Insert => Key::Named(NamedKey::Insert),
+            WinitNamedKey::PrintScreen => Key::Named(NamedKey::PrintScreen),
+            WinitNamedKey::ContextMenu => Key::Named(NamedKey::ContextMenu),
+            WinitNamedKey::Pause => Key::Named(NamedKey::Pause),
+            WinitNamedKey::ScrollLock => Key::Named(NamedKey::ScrollLock),
+            WinitNamedKey::F1 => Key::Named(NamedKey::F1),
+            WinitNamedKey::F2 => Key::Named(NamedKey::F2),
+            WinitNamedKey::F3 => Key::Named(NamedKey::F3),
+            WinitNamedKey::F4 => Key::Named(NamedKey::F4),
+            WinitNamedKey::F5 => Key::Named(NamedKey::F5),
+            WinitNamedKey::F6 => Key::Named(NamedKey::F6),
+            WinitNamedKey::F7 => Key::Named(NamedKey::F7),
+            WinitNamedKey::F8 => Key::Named(NamedKey::F8),
+            WinitNamedKey::F9 => Key::Named(NamedKey::F9),
+            WinitNamedKey::F10 => Key::Named(NamedKey::F10),
+            WinitNamedKey::F11 => Key::Named(NamedKey::F11),
+            WinitNamedKey::F12 => Key::Named(NamedKey::F12),
+            WinitNamedKey::F13 => Key::Named(NamedKey::F13),
+            WinitNamedKey::F14 => Key::Named(NamedKey::F14),
+            WinitNamedKey::F15 => Key::Named(NamedKey::F15),
+            WinitNamedKey::F16 => Key::Named(NamedKey::F16),
+            WinitNamedKey::F17 => Key::Named(NamedKey::F17),
+            WinitNamedKey::F18 => Key::Named(NamedKey::F18),
+            WinitNamedKey::F19 => Key::Named(NamedKey::F19),
+            WinitNamedKey::F20 => Key::Named(NamedKey::F20),
+            WinitNamedKey::F21 => Key::Named(NamedKey::F21),
+            WinitNamedKey::F22 => Key::Named(NamedKey::F22),
+            WinitNamedKey::F23 => Key::Named(NamedKey::F23),
+            WinitNamedKey::F24 => Key::Named(NamedKey::F24),
             _ => Key::Other,
         },
         _ => Key::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn function_and_system_keys_are_named_instead_of_other() {
+        let named = |k| key(&WinitKey::Named(k));
+        assert_eq!(named(WinitNamedKey::F1), Key::Named(NamedKey::F1));
+        assert_eq!(named(WinitNamedKey::F24), Key::Named(NamedKey::F24));
+        assert_eq!(named(WinitNamedKey::Insert), Key::Named(NamedKey::Insert));
+        assert_eq!(
+            named(WinitNamedKey::PrintScreen),
+            Key::Named(NamedKey::PrintScreen)
+        );
+        assert_eq!(
+            named(WinitNamedKey::ContextMenu),
+            Key::Named(NamedKey::ContextMenu)
+        );
+        assert_eq!(named(WinitNamedKey::Pause), Key::Named(NamedKey::Pause));
+        assert_eq!(
+            named(WinitNamedKey::ScrollLock),
+            Key::Named(NamedKey::ScrollLock)
+        );
+    }
+
+    #[test]
+    fn modifier_keys_stay_other_because_modifiers_changed_reports_them() {
+        assert_eq!(key(&WinitKey::Named(WinitNamedKey::Shift)), Key::Other);
+        assert_eq!(key(&WinitKey::Named(WinitNamedKey::Control)), Key::Other);
     }
 }
