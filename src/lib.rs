@@ -36,7 +36,10 @@ pub use element::{
     Overflow, Style, div, icon_from, image_surface, paths, rich_text, text,
 };
 pub use error::{Error, Result};
-pub use event::{Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme};
+pub use event::{
+    Event, Ime, Key, KeyCode, Modifiers, MouseButton, NamedKey, PhysicalKey, ScrollDelta,
+    SystemTheme,
+};
 pub use icon::{
     FillRule, Icon, IconCommand, IconData, IconFill, IconShape, IconStroke, LineCap, LineJoin,
 };

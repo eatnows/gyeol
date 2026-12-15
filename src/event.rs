@@ -112,6 +112,176 @@ pub enum Key {
     Other,
 }
 
+/// A key by where it sits on the keyboard, whatever the layout or input language says it types.
+///
+/// [`Key`] answers "what does this key mean now" (`"ㅁ"` under a Korean layout, `"q"` under AZERTY where QWERTY
+/// has `"a"`); a `KeyCode` answers "which key was it". Use it when the position matters (WASD movement, a
+/// shortcut that must stay on the same key in every layout) or to tell the left and right modifier keys apart.
+///
+/// Names and meaning follow the web's `KeyboardEvent.code`, with one difference: the Cmd / Windows key is
+/// `SuperLeft` / `SuperRight` (the web calls it `MetaLeft` / `MetaRight`). Letter and symbol keys are named for
+/// their place on a US keyboard, so `KeyA` is the key right of Caps Lock even where it is labelled `Q` or `ㅁ`.
+/// `Lang1` and `Lang2` are the Hangul/Eisu/Kana keys, which only some keyboards have, and `IntlBackslash`,
+/// `IntlRo` and `IntlYen` exist on ISO and JIS keyboards only.
+///
+/// On macOS the system reports fewer keys than this list names, because the list also serves other keyboards
+/// and platforms. These arrive as [`PhysicalKey::Unidentified`] there: `Lang1`, `Lang2`, `Convert`,
+/// `NonConvert`, `KanaMode`, `IntlRo`, `IntlBackslash`, `NumpadComma`, `ContextMenu`, `PrintScreen`,
+/// `ScrollLock` and `Pause`; the Help key is reported as `Insert`. A press of `CapsLock` or
+/// `Fn` is not delivered at all. Do not make a shortcut depend only on one of these.
+///
+/// Non-exhaustive: more keys may be added, so `match` it with a wildcard arm. Keys not listed here (media,
+/// browser and launcher keys, `F25` and up, …) arrive as [`PhysicalKey::Unidentified`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum KeyCode {
+    // Letters, digits and symbols, named for their US position.
+    KeyA,
+    KeyB,
+    KeyC,
+    KeyD,
+    KeyE,
+    KeyF,
+    KeyG,
+    KeyH,
+    KeyI,
+    KeyJ,
+    KeyK,
+    KeyL,
+    KeyM,
+    KeyN,
+    KeyO,
+    KeyP,
+    KeyQ,
+    KeyR,
+    KeyS,
+    KeyT,
+    KeyU,
+    KeyV,
+    KeyW,
+    KeyX,
+    KeyY,
+    KeyZ,
+    Digit0,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
+    Digit5,
+    Digit6,
+    Digit7,
+    Digit8,
+    Digit9,
+    Backquote,
+    Backslash,
+    BracketLeft,
+    BracketRight,
+    Comma,
+    Equal,
+    Minus,
+    Period,
+    Quote,
+    Semicolon,
+    Slash,
+    IntlBackslash,
+    IntlRo,
+    IntlYen,
+    // Whitespace and control.
+    Backspace,
+    CapsLock,
+    ContextMenu,
+    Enter,
+    Space,
+    Tab,
+    Escape,
+    // Modifiers. `SuperLeft` / `SuperRight` are Cmd on macOS and the Windows key elsewhere.
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    SuperLeft,
+    SuperRight,
+    Fn,
+    // Input-method keys.
+    Lang1,
+    Lang2,
+    Convert,
+    NonConvert,
+    KanaMode,
+    // Navigation and editing.
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    Help,
+    // Number pad.
+    NumLock,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadMultiply,
+    NumpadDivide,
+    NumpadDecimal,
+    NumpadEnter,
+    NumpadEqual,
+    NumpadComma,
+    // System and function keys. Not all of them exist on a Mac keyboard.
+    PrintScreen,
+    ScrollLock,
+    Pause,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+}
+
+/// The key that was pressed, by position: see [`KeyCode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PhysicalKey {
+    /// A key in the [`KeyCode`] list.
+    Code(KeyCode),
+    /// The key has no [`KeyCode`]: it is not in the list, the system did not say which key it was, or the
+    /// event comes from a source that has no physical key (such as [`TestHost::key`](crate::testing::TestHost::key)).
+    Unidentified,
+}
+
 /// Input-method (IME) composition, e.g. Korean syllables being assembled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ime {
@@ -154,17 +324,23 @@ pub enum Event {
     },
     KeyDown {
         key: Key,
+        /// The same key by position, whatever the layout: `KeyA` for `Key::Char("ㅁ")` under a Korean layout.
+        /// A modifier key pressed on its own arrives as `Key::Other` with its code (`ShiftLeft`, …).
+        physical: PhysicalKey,
         /// Text this key press types (never control characters). Ignore it while a shortcut modifier is held.
         text: Option<String>,
         repeat: bool,
     },
     KeyUp {
         key: Key,
+        /// The key by position, as in [`Event::KeyDown`].
+        physical: PhysicalKey,
     },
     Ime(Ime),
     /// The set of held modifier keys changed (`Shift`, `Ctrl`, `Alt` or `Cmd` went down or up). The payload is
     /// the new state, and [`Cx::modifiers`](crate::Cx::modifiers) already holds it when this arrives. Use it
-    /// to react to a modifier on its own, which no [`Event::KeyDown`] reports.
+    /// to react to a modifier on its own: the key events for a modifier (`Key::Other`, see
+    /// [`PhysicalKey`]) are the system's best guess at press and release, while this is the reliable state.
     ModifiersChanged(Modifiers),
     /// The window gained or lost keyboard focus.
     FocusChanged(bool),
@@ -250,21 +426,71 @@ mod tests {
         assert_eq!(modifiers_event(&mut held, shift), None, "same set again");
     }
 
-    #[test]
-    fn key_up_reaches_the_view() {
-        struct Keys(Vec<Key>);
-        impl View for Keys {
-            fn view(&self, _: &mut Cx) -> Element<Self> {
-                div()
-            }
-            fn event(&mut self, event: &Event, _: &mut Cx) {
-                if let Event::KeyUp { key } = event {
-                    self.0.push(key.clone());
-                }
+    /// Records the keys and positions of every key event.
+    #[derive(Default)]
+    struct Presses(Vec<(bool, Key, PhysicalKey)>);
+    impl View for Presses {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div()
+        }
+        fn event(&mut self, event: &Event, _: &mut Cx) {
+            match event {
+                Event::KeyDown { key, physical, .. } => self.0.push((true, key.clone(), *physical)),
+                Event::KeyUp { key, physical } => self.0.push((false, key.clone(), *physical)),
+                _ => {}
             }
         }
-        let mut host = TestHost::new(Keys(Vec::new()), (100., 100.));
+    }
+
+    #[test]
+    fn key_up_reaches_the_view() {
+        let mut host = TestHost::new(Presses::default(), (100., 100.));
         host.key_up(Key::Named(NamedKey::F5));
-        assert_eq!(host.state().0, vec![Key::Named(NamedKey::F5)]);
+        assert_eq!(
+            host.state().0,
+            vec![(false, Key::Named(NamedKey::F5), PhysicalKey::Unidentified)]
+        );
+    }
+
+    #[test]
+    fn physical_keys_follow_the_key_position_not_the_layout() {
+        let mut host = TestHost::new(Presses::default(), (100., 100.));
+        let a = PhysicalKey::Code(KeyCode::KeyA);
+        // The key right of Caps Lock under a Korean layout, and under AZERTY (where it types "q").
+        host.key_with(Key::Char("ㅁ".into()), a, Some("ㅁ"));
+        host.key_with(Key::Char("q".into()), a, Some("q"));
+        assert_eq!(
+            host.state().0,
+            vec![
+                (true, Key::Char("ㅁ".into()), a),
+                (true, Key::Char("q".into()), a)
+            ]
+        );
+    }
+
+    #[test]
+    fn key_up_carries_the_physical_key() {
+        let mut host = TestHost::new(Presses::default(), (100., 100.));
+        let shift = PhysicalKey::Code(KeyCode::ShiftRight);
+        host.key_with(Key::Other, shift, None);
+        host.key_up_with(Key::Other, shift);
+        assert_eq!(
+            host.state().0,
+            vec![(true, Key::Other, shift), (false, Key::Other, shift)]
+        );
+    }
+
+    #[test]
+    fn plain_key_helpers_report_an_unidentified_physical_key() {
+        let mut host = TestHost::new(Presses::default(), (100., 100.));
+        host.key(Key::Char("a".into()), Some("a"));
+        host.key_up(Key::Char("a".into()));
+        assert!(
+            host.state()
+                .0
+                .iter()
+                .all(|(_, _, p)| *p == PhysicalKey::Unidentified)
+        );
+        assert_eq!(host.state().0.len(), 2);
     }
 }
