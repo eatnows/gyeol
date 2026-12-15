@@ -38,7 +38,12 @@ pub enum ScrollDelta {
     Pixels(f32, f32),
 }
 
+/// A key that has no text of its own.
+///
+/// Non-exhaustive: more keys may be added, so `match` it with a wildcard arm. Keys not listed here (and the
+/// modifier keys themselves, see [`Event::ModifiersChanged`]) arrive as [`Key::Other`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NamedKey {
     Enter,
     Escape,
@@ -53,6 +58,39 @@ pub enum NamedKey {
     End,
     PageUp,
     PageDown,
+    Insert,
+    /// Not present on Mac keyboards.
+    PrintScreen,
+    /// Not present on Mac keyboards.
+    ContextMenu,
+    /// Not present on Mac keyboards.
+    Pause,
+    /// Not present on Mac keyboards.
+    ScrollLock,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
