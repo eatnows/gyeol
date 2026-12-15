@@ -3,14 +3,15 @@
 ## [0.5.0](https://github.com/eatnows/gyeol/compare/v0.4.0...v0.5.0) (2026-12-15)
 
 
+### ⚠ BREAKING CHANGES
+
+* `NamedKey` and `Event` are now `#[non_exhaustive]` and have new variants, so exhaustive `match`es on them must add a wildcard arm.
+
 ### Features
 
+* **event:** add function and system keys to NamedKey ([e23c242](https://github.com/eatnows/gyeol/commit/e23c2428afbe390e653d5070a424fe57a908e5ca))
+* **event:** report modifier changes as Event::ModifiersChanged ([c722d46](https://github.com/eatnows/gyeol/commit/c722d4683b84e12d4803c1fde5e947150dbd8d0b))
 * **testing:** add TestHost::key_up and TestHost::modifiers_changed ([3ef7e74](https://github.com/eatnows/gyeol/commit/3ef7e748c1deeb2dffd2d5edbf51e066c59040fc))
-
-
-### Bug Fixes
-
-* **testing:** skip an unchanged set in TestHost::modifiers_changed ([28b488b](https://github.com/eatnows/gyeol/commit/28b488b02831b720d0fccde8d7b53af08c257cec))
 
 ## [0.4.0](https://github.com/eatnows/gyeol/compare/v0.3.0...v0.4.0) (2026-12-14)
 
