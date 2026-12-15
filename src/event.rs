@@ -121,7 +121,9 @@ pub enum SystemTheme {
     Dark,
 }
 
+/// Non-exhaustive: more events may be added, so `match` it with a wildcard arm.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     MouseMoved {
         pos: (f32, f32),
@@ -149,6 +151,10 @@ pub enum Event {
         key: Key,
     },
     Ime(Ime),
+    /// The set of held modifier keys changed (`Shift`, `Ctrl`, `Alt` or `Cmd` went down or up). The payload is
+    /// the new state, and [`Cx::modifiers`](crate::Cx::modifiers) already holds it when this arrives. Use it
+    /// to react to a modifier on its own, which no [`Event::KeyDown`] reports.
+    ModifiersChanged(Modifiers),
     /// The window gained or lost keyboard focus.
     FocusChanged(bool),
     /// The operating system switched between light and dark.
@@ -161,4 +167,39 @@ pub enum Event {
     FilesDropped(Vec<std::path::PathBuf>),
     /// Files are being dragged over the window (`true`), or the drag left or ended (`false`).
     FilesHovered(bool),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cx, Element, View, div, testing::TestHost};
+
+    #[derive(Default)]
+    struct Watcher {
+        seen: Vec<(Modifiers, Modifiers)>,
+    }
+
+    impl View for Watcher {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div()
+        }
+
+        fn event(&mut self, event: &Event, cx: &mut Cx) {
+            if let Event::ModifiersChanged(m) = event {
+                self.seen.push((*m, cx.modifiers));
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_hears_modifier_changes_with_the_same_value_in_cx() {
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let mut host = TestHost::new(Watcher::default(), (100., 100.));
+        host.set_modifiers(shift);
+        host.event(Event::ModifiersChanged(shift));
+        assert_eq!(host.state().seen, vec![(shift, shift)]);
+    }
 }
