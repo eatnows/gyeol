@@ -9,13 +9,16 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime as WinitIme, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key as WinitKey, NamedKey as WinitNamedKey},
+    keyboard::{Key as WinitKey, ModifiersState, NamedKey as WinitNamedKey},
     window::{Window, WindowId},
 };
 
 use crate::{
     error::{Result, err},
-    event::{Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme},
+    event::{
+        Event, Ime, Key, Modifiers, MouseButton, NamedKey, ScrollDelta, SystemTheme,
+        modifiers_event,
+    },
     renderer::{Acquired, Renderer},
     scene::{Rect, Scene},
     shaper::Shaper,
@@ -956,18 +959,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 }
             }
             WindowEvent::ModifiersChanged(m) => {
-                let state = m.state();
-                let modifiers = Modifiers {
-                    shift: state.shift_key(),
-                    ctrl: state.control_key(),
-                    alt: state.alt_key(),
-                    logo: state.super_key(),
-                };
-                // Set before dispatching so the handler sees the same value in `Cx::modifiers`. winit also
-                // reports a change of which side (left or right) is held; the app only cares about the set.
-                if modifiers != self.modifiers {
-                    self.modifiers = modifiers;
-                    self.dispatch(Event::ModifiersChanged(modifiers));
+                // winit also reports a change of which side (left or right) is held; the app only cares
+                // about the set, so `modifiers_event` drops those.
+                if let Some(event) = modifiers_event(&mut self.modifiers, modifiers(m.state())) {
+                    self.dispatch(event);
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1085,6 +1080,15 @@ fn mouse_button(button: winit::event::MouseButton) -> MouseButton {
     }
 }
 
+fn modifiers(state: ModifiersState) -> Modifiers {
+    Modifiers {
+        shift: state.shift_key(),
+        ctrl: state.control_key(),
+        alt: state.alt_key(),
+        logo: state.super_key(),
+    }
+}
+
 fn key(key: &WinitKey) -> Key {
     match key {
         WinitKey::Character(s) => Key::Char(s.to_string()),
@@ -1144,28 +1148,47 @@ mod tests {
 
     #[test]
     fn function_and_system_keys_are_named_instead_of_other() {
-        let named = |k| key(&WinitKey::Named(k));
-        assert_eq!(named(WinitNamedKey::F1), Key::Named(NamedKey::F1));
-        assert_eq!(named(WinitNamedKey::F24), Key::Named(NamedKey::F24));
-        assert_eq!(named(WinitNamedKey::Insert), Key::Named(NamedKey::Insert));
-        assert_eq!(
-            named(WinitNamedKey::PrintScreen),
-            Key::Named(NamedKey::PrintScreen)
-        );
-        assert_eq!(
-            named(WinitNamedKey::ContextMenu),
-            Key::Named(NamedKey::ContextMenu)
-        );
-        assert_eq!(named(WinitNamedKey::Pause), Key::Named(NamedKey::Pause));
-        assert_eq!(
-            named(WinitNamedKey::ScrollLock),
-            Key::Named(NamedKey::ScrollLock)
-        );
+        macro_rules! maps {
+            ($($name:ident)*) => {$(
+                assert_eq!(
+                    key(&WinitKey::Named(WinitNamedKey::$name)),
+                    Key::Named(NamedKey::$name),
+                    stringify!($name)
+                );
+            )*};
+        }
+        maps!(Insert PrintScreen ContextMenu Pause ScrollLock);
+        maps!(F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24);
     }
 
     #[test]
     fn modifier_keys_stay_other_because_modifiers_changed_reports_them() {
         assert_eq!(key(&WinitKey::Named(WinitNamedKey::Shift)), Key::Other);
         assert_eq!(key(&WinitKey::Named(WinitNamedKey::Control)), Key::Other);
+    }
+
+    #[test]
+    fn winit_modifier_state_maps_to_each_modifier() {
+        assert_eq!(modifiers(ModifiersState::empty()), Modifiers::default());
+        let all = ModifiersState::SHIFT
+            | ModifiersState::CONTROL
+            | ModifiersState::ALT
+            | ModifiersState::SUPER;
+        assert_eq!(
+            modifiers(all),
+            Modifiers {
+                shift: true,
+                ctrl: true,
+                alt: true,
+                logo: true
+            }
+        );
+        assert_eq!(
+            modifiers(ModifiersState::SUPER),
+            Modifiers {
+                logo: true,
+                ..Default::default()
+            }
+        );
     }
 }

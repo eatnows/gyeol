@@ -21,6 +21,17 @@ impl Modifiers {
     }
 }
 
+/// Moves `held` to `new` and returns the [`Event::ModifiersChanged`] to deliver, or `None` when nothing
+/// changed. The shell and [`TestHost`](crate::testing::TestHost) both decide this here, so they agree: the
+/// state is updated before the event goes out, and an unchanged set sends nothing.
+pub(crate) fn modifiers_event(held: &mut Modifiers, new: Modifiers) -> Option<Event> {
+    if *held == new {
+        return None;
+    }
+    *held = new;
+    Some(Event::ModifiersChanged(new))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -215,6 +226,22 @@ mod tests {
             ..Default::default()
         });
         assert!(host.state().seen.is_empty());
+    }
+
+    #[test]
+    fn an_unchanged_set_of_modifiers_sends_nothing_and_a_change_updates_first() {
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let mut held = Modifiers::default();
+        assert_eq!(modifiers_event(&mut held, Modifiers::default()), None);
+        assert_eq!(
+            modifiers_event(&mut held, shift),
+            Some(Event::ModifiersChanged(shift))
+        );
+        assert_eq!(held, shift, "the held state is already the new one");
+        assert_eq!(modifiers_event(&mut held, shift), None, "same set again");
     }
 
     #[test]
