@@ -201,6 +201,8 @@ pub struct Style {
     pub overflow_y: Overflow,
     /// Color of the scroll thumb drawn while the content overflows; none draws no thumb.
     pub scrollbar: Option<Color>,
+    /// Keeps the wheel inside this scroll container; see [`Element::scroll_contain`].
+    pub scroll_contain: bool,
 }
 
 impl Style {
@@ -264,6 +266,7 @@ impl Default for Style {
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             scrollbar: None,
+            scroll_contain: false,
         }
     }
 }
@@ -861,6 +864,14 @@ impl<S> Element<S> {
     pub fn overflow_x_scroll(mut self) -> Self {
         self.style.overflow_x = Overflow::Scroll;
         self.style.overflow_y = self.style.overflow_y.max_hidden();
+        self
+    }
+
+    /// Keeps the wheel over this scroll container to itself: once it cannot move any further, or when its content
+    /// does not overflow at all, the rest of the wheel is dropped instead of scrolling the container around it.
+    /// Without this a list that hit its end hands the wheel to the nearest scrolling ancestor.
+    pub fn scroll_contain(mut self) -> Self {
+        self.style.scroll_contain = true;
         self
     }
 

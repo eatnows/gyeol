@@ -165,6 +165,8 @@ pub(crate) struct Node<S> {
     // ---- overflow and scrolling
     id: Option<ElementId>,
     overflow: (Overflow, Overflow),
+    /// Whether the wheel stops here instead of passing to the container around.
+    scroll_contain: bool,
     scrollbar: Option<Color>,
     /// How far the content is scrolled, and the furthest it can go.
     scroll_offset: (f32, f32),
@@ -376,7 +378,10 @@ impl<S> Laid<S> {
                 } else {
                     node.scrolls().1
                 };
-                let Some(id) = node.id.filter(|_| scrollable) else {
+                if !scrollable {
+                    continue;
+                }
+                let Some(id) = node.id else {
                     continue;
                 };
                 let (cur, max) = if axis == 0 {
@@ -392,6 +397,9 @@ impl<S> Laid<S> {
                     } else {
                         entry.1 = next
                     }
+                    break;
+                }
+                if node.scroll_contain {
                     break;
                 }
             }
@@ -970,6 +978,7 @@ fn build<S>(
         taffy_id: NodeId::new(0),
         id,
         overflow: (style.overflow_x, style.overflow_y),
+        scroll_contain: style.scroll_contain,
         scrollbar: style.scrollbar,
         scroll_offset: (0., 0.),
         scroll_max: (0., 0.),
@@ -2823,6 +2832,58 @@ mod tests {
             store[&ElementId::new("outer")],
             (0., 30.),
             "at its end, the inner list passes the wheel outward"
+        );
+    }
+
+    #[test]
+    fn a_contained_list_keeps_the_wheel_at_its_end_and_when_it_cannot_move() {
+        let mut shaper = Shaper::new();
+        let mut store = ScrollStore::new();
+        let build = |rows: usize, contain: bool| -> Element<()> {
+            let mut inner = div().id("inner").h(50.).overflow_y_scroll();
+            if contain {
+                inner = inner.scroll_contain();
+            }
+            for _ in 0..rows {
+                inner = inner.child(div().h(30.));
+            }
+            let mut outer = div().id("outer").h(150.).overflow_y_scroll().child(inner);
+            for _ in 0..6 {
+                outer = outer.child(div().h(40.));
+            }
+            div().child(outer)
+        };
+        let at = (10., 20.);
+        let mut wheel = |rows, contain, dy, store: &mut ScrollStore| {
+            let (laid, _) = layout_and_paint(
+                build(rows, contain),
+                SIZE,
+                at,
+                Color::hex(0xffffff),
+                &mut shaper,
+                store,
+            );
+            laid.scroll_by(at, (0., dy), store);
+        };
+        let outer = |store: &ScrollStore| store.get(&ElementId::new("outer")).map_or(0., |o| o.1);
+        // at its end the list keeps the wheel
+        wheel(4, true, -500., &mut store);
+        wheel(4, true, -30., &mut store);
+        assert_eq!(store[&ElementId::new("inner")], (0., 70.));
+        assert_eq!(
+            outer(&store),
+            0.,
+            "the contained list does not pass the wheel on"
+        );
+        // and so does one with nothing to scroll
+        wheel(1, true, -30., &mut store);
+        assert_eq!(outer(&store), 0., "a list that fits still keeps the wheel");
+        // the default still hands it on
+        wheel(1, false, -30., &mut store);
+        assert_eq!(
+            outer(&store),
+            30.,
+            "without the option the wheel goes outward"
         );
     }
 
