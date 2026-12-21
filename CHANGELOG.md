@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/eatnows/gyeol/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* let a scroll container keep the wheel to itself ([adf9a5f](https://github.com/eatnows/gyeol/commit/adf9a5fc96b3fb189168c882b2aca8b1b33fa659))
+
 ## [0.6.0](https://github.com/eatnows/gyeol/compare/v0.5.0...v0.6.0) (2026-12-15)
 
 
