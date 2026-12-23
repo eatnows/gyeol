@@ -19,6 +19,8 @@ projects depend on its public API, so every `pub` item is a promise. macOS is th
 | `src/input.rs`, `src/event.rs`, `src/pointer.rs` | `TextInput`, input events, IME, pen samples |
 | `src/shell.rs` | Window + event loop: `App`, `Cx`, and the `Platform` trait that abstracts the window system |
 | `src/macos.rs`, `src/macos/` | AppKit glue (objc2). **The only place `unsafe` is allowed** |
+| `src/windows.rs`, `src/windows/` | Windows |
+| `src/unsupported.rs` | Systems without a module of their own |
 | `src/testing.rs` | `TestHost`: runs a `View` headlessly (no window, no GPU) for tests |
 | `src/snapshot.rs` | Headless PNG rendering (`snapshot` feature) |
 | `src/icon*` | SVG icons (`svg` feature) |
@@ -52,8 +54,9 @@ Run `cargo fmt` to fix formatting. Never run it as a drive-by on code you are no
 - **Docs must build with `-D warnings`.** Ambiguous intra-doc links fail CI (use `` [`crate::icon()`] `` for the
   function, `mod@` for the module).
 - **Errors** use `crate::Error` / `crate::Result`; add context with the `err("context")` helper.
-- **`unsafe` stays under `src/macos*`**, with a comment saying why it is sound. Platform code is gated with
-  `#[cfg(target_os = "macos")]`; the platform-independent API must keep compiling and testing without it.
+- **`unsafe` stays under `src/macos*`**, with a comment saying why it is sound.
+- **OS code lives in one module per system** and is called as `crate::os`, chosen only in `src/lib.rs`. Do not
+  branch on "macOS or not" elsewhere. The platform-independent API must keep compiling and testing without it.
 - **Optional features** (`snapshot`, `svg`) stay optional: code behind them uses `#[cfg(feature = "…")]` and the
   default build must not depend on their crates.
 - **Dependencies**: do not add one for something a few lines of std or an existing dependency can do. Ask first.
