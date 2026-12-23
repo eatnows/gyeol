@@ -133,25 +133,6 @@ impl PointerQueue {
     }
 }
 
-/// Pen input from the operating system. Platforms without an implementation report nothing, which
-/// the app sees as a mouse.
-#[cfg(target_os = "macos")]
-pub(crate) use crate::macos::pen::PenInput;
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) struct PenInput;
-
-#[cfg(not(target_os = "macos"))]
-impl PenInput {
-    pub fn install(_window: &winit::window::Window, _raw_mouse_samples: bool) -> PenInput {
-        PenInput
-    }
-
-    pub fn take(&mut self, _pos: (f32, f32)) -> (Vec<PointerSample>, Option<PointerSample>) {
-        (Vec::new(), None)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

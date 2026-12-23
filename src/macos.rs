@@ -1,11 +1,18 @@
-//! macOS window chrome that winit does not expose: traffic-light placement and window vibrancy,
-//! plus [`pen`] input.
-pub mod dialog;
-pub mod display;
-pub mod pen;
-pub mod quit;
+//! macOS: window chrome that winit does not expose (traffic-light placement, window vibrancy), dialogs,
+//! display options, quit requests and [`pen`] input.
+mod dialog;
+mod display;
+mod pen;
+mod quit;
 
-use crate::shell::{Appearance, Material};
+pub(crate) use dialog::{pick_file, pick_folder, pick_path, pick_save_path};
+pub(crate) use display::{reduce_motion, reduce_transparency};
+pub(crate) use pen::PenInput;
+
+use crate::{
+    event::Modifiers,
+    shell::{Appearance, Material, UserEvent, WindowOptions},
+};
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
@@ -14,9 +21,74 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 use winit::{
+    platform::macos::WindowAttributesExtMacOS,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
-    window::Window,
+    window::{Window, WindowAttributes},
 };
+
+/// The system font (San Francisco) is a queryable face with this name.
+pub(crate) const SANS_SERIF: Option<&str> = Some("System Font");
+
+/// The shortcut modifier is Cmd.
+pub(crate) fn command(mods: Modifiers) -> bool {
+    mods.logo
+}
+
+/// The modifier that makes caret movement and deletion go by words is Option.
+pub(crate) fn word(mods: Modifiers) -> bool {
+    mods.alt
+}
+
+/// Adds what `options` asks for that has to be known when the window is created.
+pub(crate) fn window_attributes(
+    attributes: WindowAttributes,
+    options: &WindowOptions,
+) -> WindowAttributes {
+    if !options.transparent_titlebar {
+        return attributes;
+    }
+    attributes
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+        .with_fullsize_content_view(true)
+}
+
+/// Applies the rest of `options` to the new window.
+pub(crate) fn window_created(window: &Window, options: &WindowOptions) {
+    // Appearance first: the vibrancy material is tinted by the window's appearance.
+    set_appearance(window, options.appearance);
+    if options.vibrancy {
+        add_vibrancy(window, options.vibrancy_material);
+    }
+    window_resized(window, options);
+}
+
+/// AppKit resets the traffic lights on resize, so they are placed again.
+pub(crate) fn window_resized(window: &Window, options: &WindowOptions) {
+    if let Some(at) = options.traffic_lights {
+        place_traffic_lights(window, at);
+    }
+}
+
+/// Keeps the subscriptions to system events alive for as long as the shell runs.
+pub(crate) struct SystemEvents {
+    _display: display::DisplayOptionsObserver,
+}
+
+impl SystemEvents {
+    /// Reports changed display options and quit requests to `notify`, which should only hand them to the
+    /// event loop.
+    pub fn install(notify: impl Fn(UserEvent) + Clone + Send + 'static) -> SystemEvents {
+        let quit = notify.clone();
+        // Without the hook, quitting ends the app without asking it.
+        quit::install(move || quit(UserEvent::QuitRequested));
+        SystemEvents {
+            _display: display::DisplayOptionsObserver::new(move || {
+                notify(UserEvent::DisplayOptionsChanged)
+            }),
+        }
+    }
+}
 
 fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
@@ -30,7 +102,7 @@ fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
 /// Puts the close/minimize/zoom buttons `x` points from the window's left edge and `y` points from its
 /// top, by growing the titlebar to `button height + 2 * y` and centering the buttons in it. AppKit
 /// resets the layout on resize, so call this again after resizes.
-pub fn place_traffic_lights(window: &Window, (x, y): (f32, f32)) {
+fn place_traffic_lights(window: &Window, (x, y): (f32, f32)) {
     let Some(ns) = ns_window(window) else { return };
     let button = |b| ns.standardWindowButton(b);
     let (Some(close), Some(mini), Some(zoom)) = (
@@ -78,7 +150,7 @@ fn ns_material(material: Material) -> NSVisualEffectMaterial {
 }
 
 /// Forces the window to the dark or light Aqua appearance; `System` leaves it following the system.
-pub fn set_appearance(window: &Window, appearance: Appearance) {
+fn set_appearance(window: &Window, appearance: Appearance) {
     let Some(ns) = ns_window(window) else { return };
     // SAFETY: the appearance names are AppKit's own statics, and setAppearance is a plain setter.
     let named = unsafe {
@@ -92,7 +164,7 @@ pub fn set_appearance(window: &Window, appearance: Appearance) {
 }
 
 /// Puts a behind-window blur (an NSVisualEffectView) under the content view. Needs a transparent window.
-pub fn add_vibrancy(window: &Window, material: Material) {
+fn add_vibrancy(window: &Window, material: Material) {
     let (Some(ns), Some(mtm)) = (ns_window(window), MainThreadMarker::new()) else {
         return;
     };

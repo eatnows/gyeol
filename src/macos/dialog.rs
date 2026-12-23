@@ -35,7 +35,7 @@ fn path_of(url: &NSURL) -> Option<PathBuf> {
 
 /// What the open panel lets the user choose.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Pick {
+enum Pick {
     File,
     Folder,
     /// A file or a folder.
@@ -47,8 +47,18 @@ pub fn pick_file(filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     pick(Pick::File, filters)
 }
 
+/// Shows the open panel for a file or a folder; `None` when cancelled or off the main thread.
+pub fn pick_path(filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+    pick(Pick::Either, filters)
+}
+
+/// Shows the open panel for a folder; `None` when cancelled or off the main thread.
+pub fn pick_folder() -> Option<PathBuf> {
+    pick(Pick::Folder, &[])
+}
+
 /// Shows the open panel for `what`; `None` when cancelled or off the main thread.
-pub fn pick(what: Pick, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+fn pick(what: Pick, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     // SAFETY: AppKit calls on the main thread with a panel we own.
     unsafe {
