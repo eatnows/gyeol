@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0](https://github.com/eatnows/gyeol/compare/v0.7.0...v0.8.0) (2026-12-23)
+
+
+### Features
+
+* let touch and pen act as the mouse on Windows ([a841360](https://github.com/eatnows/gyeol/commit/a84136006c216a364611d8406aedcb9f80fbe431))
+* open the system's file dialogs on Windows ([29460e8](https://github.com/eatnows/gyeol/commit/29460e88a57289f155583ec4c409b315d54cca7b))
+* report reduced motion and transparency on Windows ([d0b4d36](https://github.com/eatnows/gyeol/commit/d0b4d36223ffeee93ce9b53e6e9cb0f73b690123))
+* support transparent windows, appearance and the system font on Windows ([83d7cec](https://github.com/eatnows/gyeol/commit/83d7cec35e3b5c4bdeab9c923cf82918b2938b02))
+
+
+### Bug Fixes
+
+* move and delete by words with Ctrl in Windows text fields ([e101d81](https://github.com/eatnows/gyeol/commit/e101d81dcfc575ae5d2ab6c7e5a7129e49179226))
+
+
+### Performance Improvements
+
+* read the system font list once per process ([124143a](https://github.com/eatnows/gyeol/commit/124143a8a6821f66b299fcb512ef7e4886922a38))
+
 ## [0.7.0](https://github.com/eatnows/gyeol/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
