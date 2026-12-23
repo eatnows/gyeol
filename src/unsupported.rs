@@ -18,6 +18,10 @@ use crate::{
 /// The name of the system's sans-serif font. Not implemented: whatever cosmic-text sets.
 pub(crate) const SANS_SERIF: Option<&str> = None;
 
+/// Whether winit reports touches and pens as touch events that have to be turned into mouse events here.
+/// Not implemented: touches are ignored.
+pub(crate) const TOUCH_AS_MOUSE: bool = false;
+
 /// The shortcut modifier is Ctrl.
 pub(crate) fn command(mods: Modifiers) -> bool {
     mods.ctrl
