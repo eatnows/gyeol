@@ -5,7 +5,7 @@
 //!
 //! `GYEOL_MATERIAL`: under-window (default), hud, sidebar, popover, menu, fullscreen, under-page, titlebar.
 //! `GYEOL_APPEARANCE`: system (default), dark, light.
-//! The material is ignored outside macOS.
+//! The material is for macOS only; Windows always uses acrylic.
 use gyeol::{
     Appearance, Color, Cx, Element, Material, View, WindowOptions, div, run_view_with, text,
 };

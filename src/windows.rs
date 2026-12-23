@@ -1,5 +1,5 @@
-//! Windows: transparent windows, a forced light or dark window, file dialogs, display options, pens,
-//! shortcuts and the system font.
+//! Windows: transparent and blurred windows, a forced light or dark window, file dialogs, display options,
+//! pens, shortcuts and the system font.
 mod dialog;
 mod display;
 mod pen;
@@ -8,7 +8,7 @@ pub(crate) use dialog::{pick_file, pick_folder, pick_path, pick_save_path};
 pub(crate) use display::{SystemEvents, reduce_motion, reduce_transparency};
 pub(crate) use pen::PenInput;
 use winit::{
-    platform::windows::WindowAttributesExtWindows,
+    platform::windows::{BackdropType, WindowAttributesExtWindows},
     window::{Theme, Window, WindowAttributes},
 };
 
@@ -65,6 +65,17 @@ pub(crate) fn window_attributes(
         .with_theme(theme(options.appearance))
         // The window's own bitmap would sit behind the composed content and hide the desktop.
         .with_no_redirection_bitmap(options.transparent)
+        .with_system_backdrop(backdrop(options))
+}
+
+/// Acrylic is the material that blurs what is behind the window. Windows 11 22H2 and later draw it; older
+/// versions ignore it.
+fn backdrop(options: &WindowOptions) -> BackdropType {
+    if options.transparent && options.vibrancy {
+        BackdropType::TransientWindow
+    } else {
+        BackdropType::Auto
+    }
 }
 
 fn theme(appearance: Appearance) -> Option<Theme> {
@@ -96,6 +107,18 @@ mod tests {
         assert_eq!(kind(true), wgpu::Dx12SwapchainKind::DxgiFromVisual);
         assert_eq!(kind(false), wgpu::Dx12SwapchainKind::DxgiFromHwnd);
         assert_eq!(gpu_instance(true).backends, wgpu::Backends::DX12);
+    }
+
+    #[test]
+    fn only_a_transparent_window_with_vibrancy_is_blurred() {
+        let options = WindowOptions::new("t");
+        let both = options.clone().transparent(true).vibrancy(true);
+        assert_eq!(backdrop(&both), BackdropType::TransientWindow);
+        assert_eq!(
+            backdrop(&options.clone().vibrancy(true)),
+            BackdropType::Auto
+        );
+        assert_eq!(backdrop(&options.transparent(true)), BackdropType::Auto);
     }
 
     #[test]

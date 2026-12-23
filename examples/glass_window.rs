@@ -1,5 +1,5 @@
-//! A transparent window with a hidden titlebar, repositioned traffic lights and (on macOS) a blurred
-//! backdrop, showing a gradient wallpaper and a rounded gradient card.
+//! A transparent window with a hidden titlebar, repositioned traffic lights and (on macOS and
+//! Windows) a blurred backdrop, showing a gradient wallpaper and a rounded gradient card.
 use gyeol::{Color, Cx, Quad, Rect, Scene, Text, WindowOptions};
 
 struct Glass;

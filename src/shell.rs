@@ -518,7 +518,8 @@ pub struct WindowOptions {
     /// macOS: where to put the traffic-light buttons, as (x from the left, y from the top) in logical
     /// pixels. Ignored elsewhere.
     pub traffic_lights: Option<(f32, f32)>,
-    /// macOS: blur what is behind the window (NSVisualEffectView); needs `transparent`. Ignored elsewhere.
+    /// Blur what is behind the window; needs `transparent`. macOS (NSVisualEffectView) and Windows 11 22H2
+    /// or later (acrylic). Ignored elsewhere.
     pub vibrancy: bool,
     /// macOS: the vibrancy recipe; see [`Material`]. Needs `vibrancy`. Ignored elsewhere.
     pub vibrancy_material: Material,
