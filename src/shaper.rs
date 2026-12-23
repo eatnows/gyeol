@@ -1,9 +1,11 @@
 //! Text shaping and measuring. Needs no GPU, so layout code and tests can use it directly.
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap,
+    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap, fontdb,
 };
 
 use crate::{rich::Span, scene::Rect};
@@ -195,12 +197,103 @@ pub(crate) fn range_rects(lines: &[VisualLine], a: usize, b: usize, newline_w: f
     rects
 }
 
+/// The locale and the list of installed fonts, read from the system on first use and kept for the life
+/// of the process.
+fn system_fonts() -> &'static (String, fontdb::Database) {
+    static FONTS: OnceLock<(String, fontdb::Database)> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        #[cfg(test)]
+        tests::FONT_LIST_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        read_system_fonts()
+    })
+}
+
+fn read_system_fonts() -> (String, fontdb::Database) {
+    #[allow(unused_mut)]
+    let mut font_system = FontSystem::new();
+    // `fontdb` (which cosmic-text sits on) has no built-in "sans-serif" generic-family alias on
+    // macOS, so `TextStyle`'s default (`family: None`, meant to mean "the system's default
+    // sans-serif") would otherwise fail to resolve to anything and fall back to whatever
+    // arbitrary font the shaper picks next — not the real system UI font. macOS does ship the
+    // system font (San Francisco) as a queryable face named "System Font"; point the alias at it.
+    #[cfg(target_os = "macos")]
+    font_system.db_mut().set_sans_serif_family("System Font");
+    font_system.into_locale_and_db()
+}
+
+/// Font systems that dropped [`Shaper`]s have left behind. A font system remembers which fonts match a
+/// style and keeps the font files it used open; building that again costs far more than the list itself.
+type Spares = Mutex<Vec<FontSystem>>;
+
+static SPARES: Spares = Mutex::new(Vec::new());
+
+/// How many idle font systems are kept, so a burst of many `Shaper`s is not held on to forever.
+const MAX_SPARES: usize = 32;
+
+fn lock(spares: &Spares) -> MutexGuard<'_, Vec<FontSystem>> {
+    spares.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A `Shaper`'s own font system, borrowed from `spares` while it lives. Nothing adds fonts to one after
+/// it is built; one that had fonts of its own must not go back, or other `Shaper`s would see them.
+struct Fonts {
+    /// `Some` until dropped.
+    system: Option<FontSystem>,
+    spares: &'static Spares,
+}
+
+impl Fonts {
+    fn take(spares: &'static Spares) -> Fonts {
+        // Bound first, so the lock is not held while a new one is built.
+        let spare = lock(spares).pop();
+        let system = spare.unwrap_or_else(|| {
+            let (locale, db) = system_fonts();
+            FontSystem::new_with_locale_and_db(locale.clone(), db.clone())
+        });
+        Fonts {
+            system: Some(system),
+            spares,
+        }
+    }
+}
+
+impl Drop for Fonts {
+    fn drop(&mut self) {
+        // A panic may have interrupted shaping and left scratch state behind.
+        if std::thread::panicking() {
+            return;
+        }
+        let mut spares = lock(self.spares);
+        if spares.len() < MAX_SPARES {
+            spares.extend(self.system.take());
+        }
+    }
+}
+
+impl Deref for Fonts {
+    type Target = FontSystem;
+
+    fn deref(&self) -> &FontSystem {
+        self.system.as_ref().expect("taken only on drop")
+    }
+}
+
+impl DerefMut for Fonts {
+    fn deref_mut(&mut self) -> &mut FontSystem {
+        self.system.as_mut().expect("taken only on drop")
+    }
+}
+
 /// Shapes text with system fonts (with per-script fallback) and answers measuring questions.
 ///
 /// Shaped text is cached while it keeps being used, so measuring the same string many times per
 /// frame is cheap.
+///
+/// The list of installed fonts is read once per process, when the first `Shaper` is made, and later
+/// ones share it, so making one is cheap. A font installed after that is seen only after the app is
+/// restarted.
 pub struct Shaper {
-    font_system: FontSystem,
+    fonts: Fonts,
     shaped: HashMap<ShapedKey, (Buffer, u64)>,
     frame: u64,
 }
@@ -213,16 +306,8 @@ impl Default for Shaper {
 
 impl Shaper {
     pub fn new() -> Self {
-        let mut font_system = FontSystem::new();
-        // `fontdb` (which cosmic-text sits on) has no built-in "sans-serif" generic-family alias on
-        // macOS, so `TextStyle`'s default (`family: None`, meant to mean "the system's default
-        // sans-serif") would otherwise fail to resolve to anything and fall back to whatever
-        // arbitrary font the shaper picks next — not the real system UI font. macOS does ship the
-        // system font (San Francisco) as a queryable face named "System Font"; point the alias at it.
-        #[cfg(target_os = "macos")]
-        font_system.db_mut().set_sans_serif_family("System Font");
         Shaper {
-            font_system,
+            fonts: Fonts::take(&SPARES),
             shaped: HashMap::new(),
             frame: 0,
         }
@@ -430,10 +515,8 @@ impl Shaper {
             ))
             .or_insert_with(|| {
                 let size = style.size;
-                let mut buffer = Buffer::new(
-                    &mut self.font_system,
-                    Metrics::new(size, Self::line_height(size)),
-                );
+                let mut buffer =
+                    Buffer::new(&mut self.fonts, Metrics::new(size, Self::line_height(size)));
                 buffer.set_wrap(if wrap.is_some() {
                     Wrap::WordOrGlyph
                 } else {
@@ -456,17 +539,105 @@ impl Shaper {
                         None,
                     );
                 }
-                buffer.shape_until_scroll(&mut self.font_system, false);
+                buffer.shape_until_scroll(&mut self.fonts, false);
                 (buffer, frame)
             });
         entry.1 = frame;
-        (&entry.0, &mut self.font_system)
+        (&entry.0, &mut self.fonts)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    pub(super) static FONT_LIST_READS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Every glyph of some mixed text in several styles: the font it came from, and where it went.
+    fn glyphs(shaper: &mut Shaper) -> Vec<(String, u16, u16, [u32; 3])> {
+        let styles = [
+            TextStyle::new(16.),
+            TextStyle::new(13.).weight(600),
+            TextStyle::new(16.).bold().italic(),
+            TextStyle::new(14.).family("Menlo"),
+            TextStyle::new(14.).family("No Such Family"),
+        ];
+        let text = "Hello, fi 123 한글 漢字 かな عربى 😀";
+        let mut out = Vec::new();
+        for style in styles {
+            let (buffer, fonts) = shaper.buffer_and_fonts_wrapped(text, &[], style, Some(120.));
+            for run in buffer.layout_runs() {
+                for g in run.glyphs {
+                    let face = fonts.db().face(g.font_id).expect("a shaped font");
+                    out.push((
+                        face.post_script_name.clone(),
+                        face.weight.0,
+                        g.glyph_id,
+                        [g.x.to_bits(), g.w.to_bits(), run.line_y.to_bits()],
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn shared_fonts_shape_like_a_fresh_read_of_the_system() {
+        static OWN: Spares = Mutex::new(Vec::new());
+        let shaper = || {
+            let mut shaper = Shaper::new();
+            shaper.fonts = Fonts::take(&OWN);
+            shaper
+        };
+        let (locale, db) = read_system_fonts();
+        let mut fresh = shaper();
+        fresh.fonts.system = Some(FontSystem::new_with_locale_and_db(locale, db));
+        let expected = glyphs(&mut fresh);
+        assert!(!expected.is_empty());
+
+        // `fresh` is still alive, so this one is built from the shared list.
+        let mut first = shaper();
+        assert_eq!(glyphs(&mut first), expected, "built from the shared list");
+        drop(first);
+        assert_eq!(glyphs(&mut shaper()), expected, "reused");
+    }
+
+    #[test]
+    fn the_system_font_list_is_read_once_for_all_shapers_and_threads() {
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| (Shaper::new(), Shaper::new()));
+            }
+        });
+        assert_eq!(FONT_LIST_READS.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_dropped_font_system_is_reused_unless_a_panic_dropped_it() {
+        static OWN: Spares = Mutex::new(Vec::new());
+        let marked = |fonts: &mut Fonts| {
+            fonts.system = Some(FontSystem::new_with_locale_and_db(
+                "marker".into(),
+                fontdb::Database::new(),
+            ));
+        };
+
+        let mut fonts = Fonts::take(&OWN);
+        marked(&mut fonts);
+        drop(fonts);
+        assert_eq!(Fonts::take(&OWN).locale(), "marker");
+
+        lock(&OWN).clear();
+        let panicked = std::panic::catch_unwind(|| {
+            let mut fonts = Fonts::take(&OWN);
+            marked(&mut fonts);
+            panic!("mid shaping");
+        });
+        assert!(panicked.is_err());
+        assert!(lock(&OWN).is_empty());
+    }
 
     #[test]
     fn caret_positions_grow_with_the_text_and_hit_inverts_them() {
