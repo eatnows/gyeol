@@ -76,17 +76,17 @@ pub(crate) fn reduce_motion() -> bool {
 }
 
 /// Not implemented: every dialog counts as cancelled.
-pub(crate) fn pick_file(_filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub(crate) fn pick_file(_window: &Window, _filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     None
 }
 
 /// Not implemented: every dialog counts as cancelled.
-pub(crate) fn pick_path(_filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub(crate) fn pick_path(_window: &Window, _filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     None
 }
 
 /// Not implemented: every dialog counts as cancelled.
-pub(crate) fn pick_folder() -> Option<PathBuf> {
+pub(crate) fn pick_folder(_window: &Window) -> Option<PathBuf> {
     None
 }
 

@@ -35,8 +35,10 @@ block2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSWindow", "NSView", "NSButton", "NSControl", "NSResponder", "NSVisualEffectView", "NSApplication", "NSEvent", "NSAppearance", "NSAccessibility", "NSWorkspace", "NSOpenPanel", "NSSavePanel", "NSPanel", "block2"] }
 objc2-foundation = { version = "0.2", features = ["NSGeometry", "NSNotification", "NSOperation", "NSString", "NSURL", "NSArray", "block2"] }
 
-# The user's display options (animations, transparency); the version is the one wgpu uses.
+# `windows`: the user's display options (animations, transparency), in the version wgpu uses. `rfd`: the
+# system's file dialogs, without calling COM (and so `unsafe`) here.
 [target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.18", default-features = false }
 windows = { version = "0.62", default-features = false, features = ["std", "UI_ViewManagement"] }
 
 [[example]]

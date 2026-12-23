@@ -1,5 +1,5 @@
 //! Files: drop files on the window to list their paths, or use the buttons for the native dialogs
-//! (macOS; elsewhere they return nothing): open a file, choose a file or a folder, choose a folder,
+//! (macOS and Windows; elsewhere they return nothing): open a file, choose a file or a folder, choose a folder,
 //! save.
 //!
 //!     cargo run --example files
