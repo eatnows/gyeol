@@ -1,0 +1,92 @@
+//! What gyeol does on an operating system that has no module of its own: nothing beyond what winit gives.
+//!
+//! This is also the list of what an operating system module has to provide. What is marked
+//! "Not implemented" is **missing** on such a system (see `os` in `lib.rs`).
+use std::path::PathBuf;
+
+use winit::window::{Window, WindowAttributes};
+
+use crate::{
+    event::Modifiers,
+    pointer::PointerSample,
+    shell::{UserEvent, WindowOptions},
+};
+
+/// The name of the system's sans-serif font. Not implemented: whatever cosmic-text sets.
+pub(crate) const SANS_SERIF: Option<&str> = None;
+
+/// The shortcut modifier is Ctrl.
+pub(crate) fn command(mods: Modifiers) -> bool {
+    mods.ctrl
+}
+
+/// The modifier that makes caret movement and deletion go by words is Ctrl.
+pub(crate) fn word(mods: Modifiers) -> bool {
+    mods.ctrl
+}
+
+/// Not implemented: the options that need the operating system are ignored.
+pub(crate) fn window_attributes(
+    attributes: WindowAttributes,
+    _options: &WindowOptions,
+) -> WindowAttributes {
+    attributes
+}
+
+/// Not implemented: the options that need the operating system are ignored.
+pub(crate) fn window_created(_window: &Window, _options: &WindowOptions) {}
+
+/// Nothing to do after a resize.
+pub(crate) fn window_resized(_window: &Window, _options: &WindowOptions) {}
+
+/// Not implemented: no [`UserEvent`] is ever sent.
+pub(crate) struct SystemEvents;
+
+impl SystemEvents {
+    pub fn install(_notify: impl Fn(UserEvent) + Clone + Send + 'static) -> SystemEvents {
+        SystemEvents
+    }
+}
+
+/// Not implemented: always off.
+pub(crate) fn reduce_transparency() -> bool {
+    false
+}
+
+/// Not implemented: always off.
+pub(crate) fn reduce_motion() -> bool {
+    false
+}
+
+/// Not implemented: every dialog counts as cancelled.
+pub(crate) fn pick_file(_filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+    None
+}
+
+/// Not implemented: every dialog counts as cancelled.
+pub(crate) fn pick_path(_filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+    None
+}
+
+/// Not implemented: every dialog counts as cancelled.
+pub(crate) fn pick_folder() -> Option<PathBuf> {
+    None
+}
+
+/// Not implemented: every dialog counts as cancelled.
+pub(crate) fn pick_save_path(_default_name: &str, _filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+    None
+}
+
+/// Not implemented: nothing is reported, which the app sees as a mouse.
+pub(crate) struct PenInput;
+
+impl PenInput {
+    pub fn install(_window: &Window, _raw_mouse_samples: bool) -> PenInput {
+        PenInput
+    }
+
+    pub fn take(&mut self, _pos: (f32, f32)) -> (Vec<PointerSample>, Option<PointerSample>) {
+        (Vec::new(), None)
+    }
+}

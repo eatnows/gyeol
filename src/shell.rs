@@ -107,27 +107,15 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn reduce_transparency(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        return crate::macos::display::reduce_transparency();
-        #[cfg(not(target_os = "macos"))]
-        false
+        crate::os::reduce_transparency()
     }
 
     fn reduce_motion(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        return crate::macos::display::reduce_motion();
-        #[cfg(not(target_os = "macos"))]
-        false
+        crate::os::reduce_motion()
     }
 
     fn pick_file(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
-        #[cfg(target_os = "macos")]
-        return crate::macos::dialog::pick_file(filters);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = filters;
-            None
-        }
+        crate::os::pick_file(filters)
     }
 
     fn toggle_maximized(&self) {
@@ -140,20 +128,11 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
-        #[cfg(target_os = "macos")]
-        return crate::macos::dialog::pick(crate::macos::dialog::Pick::Either, filters);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = filters;
-            None
-        }
+        crate::os::pick_path(filters)
     }
 
     fn pick_folder(&self) -> Option<std::path::PathBuf> {
-        #[cfg(target_os = "macos")]
-        return crate::macos::dialog::pick(crate::macos::dialog::Pick::Folder, &[]);
-        #[cfg(not(target_os = "macos"))]
-        None
+        crate::os::pick_folder()
     }
 
     fn pick_save_path(
@@ -161,13 +140,7 @@ impl Platform for WindowPlatform<'_> {
         default_name: &str,
         filters: &[(&str, &[&str])],
     ) -> Option<std::path::PathBuf> {
-        #[cfg(target_os = "macos")]
-        return crate::macos::dialog::pick_save_path(default_name, filters);
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (default_name, filters);
-            None
-        }
+        crate::os::pick_save_path(default_name, filters)
     }
 }
 
@@ -491,7 +464,7 @@ pub trait App {
 
 /// What other threads or the system can wake the event loop with.
 #[derive(Clone, Copy, Debug)]
-enum UserEvent {
+pub(crate) enum UserEvent {
     DisplayOptionsChanged,
     /// The app was asked to quit without a window event (Cmd+Q, Dock > Quit).
     QuitRequested,
@@ -641,10 +614,7 @@ pub fn run_with(options: WindowOptions, app: impl App) -> Result<()> {
         failure: None,
         proxy,
         exit_requested: false,
-        #[cfg(target_os = "macos")]
-        quit_hooked: false,
-        #[cfg(target_os = "macos")]
-        display_observer: None,
+        system_events: None,
         trace: std::env::var_os("GYEOL_TRACE_REDRAW").map(|_| RedrawTrace {
             since: Instant::now(),
             asked: [0; 5],
@@ -739,13 +709,10 @@ struct Shell<A: App> {
     proxy: winit::event_loop::EventLoopProxy<UserEvent>,
     /// Set when the app asked to close (`Cx::request_close`); the loop exits once the event is done.
     exit_requested: bool,
-    #[cfg(target_os = "macos")]
-    quit_hooked: bool,
-    /// Keeps the Reduce Transparency subscription alive for as long as the shell runs.
-    #[cfg(target_os = "macos")]
-    display_observer: Option<crate::macos::display::DisplayOptionsObserver>,
+    /// Keeps the subscriptions to system events alive for as long as the shell runs.
+    system_events: Option<crate::os::SystemEvents>,
     trace: Option<RedrawTrace>,
-    pen: Option<crate::pointer::PenInput>,
+    pen: Option<crate::os::PenInput>,
     /// Files of the drop in progress; winit reports them one by one, delivered together in `about_to_wait`.
     dropped: Vec<std::path::PathBuf>,
     files_hovered: bool,
@@ -835,14 +802,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
         if let Some((w, h)) = self.options.min_size {
             attributes = attributes.with_min_inner_size(LogicalSize::new(w, h));
         }
-        #[cfg(target_os = "macos")]
-        if self.options.transparent_titlebar {
-            use winit::platform::macos::WindowAttributesExtMacOS;
-            attributes = attributes
-                .with_titlebar_transparent(true)
-                .with_title_hidden(true)
-                .with_fullsize_content_view(true);
-        }
+        attributes = crate::os::window_attributes(attributes, &self.options);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -859,36 +819,15 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 return;
             }
         }
-        #[cfg(target_os = "macos")]
-        {
-            // Appearance first: the vibrancy material is tinted by the window's appearance.
-            crate::macos::set_appearance(&window, self.options.appearance);
-            if self.options.vibrancy {
-                crate::macos::add_vibrancy(&window, self.options.vibrancy_material);
-            }
-            if let Some(at) = self.options.traffic_lights {
-                crate::macos::place_traffic_lights(&window, at);
-            }
-        }
-        self.pen = Some(crate::pointer::PenInput::install(
+        crate::os::window_created(&window, &self.options);
+        self.pen = Some(crate::os::PenInput::install(
             &window,
             self.options.raw_pointer_samples,
         ));
-        #[cfg(target_os = "macos")]
-        {
-            let proxy = self.proxy.clone();
-            self.display_observer = Some(crate::macos::display::DisplayOptionsObserver::new(
-                move || {
-                    let _ = proxy.send_event(UserEvent::DisplayOptionsChanged);
-                },
-            ));
-            if !self.quit_hooked {
-                let proxy = self.proxy.clone();
-                self.quit_hooked = crate::macos::quit::install(move || {
-                    let _ = proxy.send_event(UserEvent::QuitRequested);
-                });
-            }
-        }
+        let proxy = self.proxy.clone();
+        self.system_events = Some(crate::os::SystemEvents::install(move |event| {
+            let _ = proxy.send_event(event);
+        }));
         ask(&mut self.trace, &window, Why::Start);
         self.window = Some(window);
     }
@@ -908,10 +847,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
         match event {
             WindowEvent::CloseRequested => self.close_requested(event_loop),
             WindowEvent::Resized(size) => {
-                #[cfg(target_os = "macos")]
-                if let Some(at) = self.options.traffic_lights {
-                    crate::macos::place_traffic_lights(&window, at); // AppKit resets them on resize
-                }
+                crate::os::window_resized(&window, &self.options);
                 renderer.resize(size, scale);
                 ask(&mut self.trace, &window, Why::Resize);
             }

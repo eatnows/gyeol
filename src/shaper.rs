@@ -209,15 +209,12 @@ fn system_fonts() -> &'static (String, fontdb::Database) {
 }
 
 fn read_system_fonts() -> (String, fontdb::Database) {
-    #[allow(unused_mut)]
     let mut font_system = FontSystem::new();
-    // `fontdb` (which cosmic-text sits on) has no built-in "sans-serif" generic-family alias on
-    // macOS, so `TextStyle`'s default (`family: None`, meant to mean "the system's default
-    // sans-serif") would otherwise fail to resolve to anything and fall back to whatever
-    // arbitrary font the shaper picks next — not the real system UI font. macOS does ship the
-    // system font (San Francisco) as a queryable face named "System Font"; point the alias at it.
-    #[cfg(target_os = "macos")]
-    font_system.db_mut().set_sans_serif_family("System Font");
+    // `TextStyle`'s default (`family: None`) means the system's default sans-serif, but `fontdb` (which
+    // cosmic-text sits on) does not know which font that is, so the alias is pointed at it.
+    if let Some(family) = crate::os::SANS_SERIF {
+        font_system.db_mut().set_sans_serif_family(family);
+    }
     font_system.into_locale_and_db()
 }
 
@@ -592,10 +589,10 @@ mod tests {
             shaper
         };
         // The reference is what `Shaper` used to build: cosmic-text's own font system, not ours.
-        #[allow(unused_mut)]
         let mut reference = FontSystem::new();
-        #[cfg(target_os = "macos")]
-        reference.db_mut().set_sans_serif_family("System Font");
+        if let Some(family) = crate::os::SANS_SERIF {
+            reference.db_mut().set_sans_serif_family(family);
+        }
         let mut fresh = shaper();
         fresh.fonts.system = Some(reference);
         let expected = glyphs(&mut fresh);

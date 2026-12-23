@@ -662,11 +662,7 @@ impl TextInput {
             return InputChange::None;
         }
         let before = self.revision;
-        let word = if cfg!(target_os = "macos") {
-            mods.alt
-        } else {
-            mods.ctrl
-        };
+        let word = crate::os::word(mods);
         let shift = mods.shift;
         let multi = self.is_multiline();
         if let Some(end) = self.line_edge(key, mods) {

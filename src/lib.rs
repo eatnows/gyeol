@@ -16,8 +16,6 @@ mod image_render;
 pub mod input;
 mod layout;
 pub mod list;
-#[cfg(target_os = "macos")]
-mod macos;
 pub mod pointer;
 pub mod renderer;
 pub mod rich;
@@ -28,6 +26,20 @@ pub mod snapshot;
 pub mod testing;
 mod text;
 pub mod view;
+
+// Everything that depends on the operating system goes through `crate::os`, chosen here and nowhere else.
+// Each system has a module of its own; `unsupported` lists what one has to provide and stands in for the
+// systems without one. To add a system, add its module and its line here, and name it in the two
+// `cfg`s of `unsupported`.
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
+
+#[cfg(not(target_os = "macos"))]
+mod unsupported;
+#[cfg(not(target_os = "macos"))]
+use unsupported as os;
 
 #[cfg(feature = "svg")]
 pub use element::icon;

@@ -13,11 +13,7 @@ pub struct Modifiers {
 impl Modifiers {
     /// The platform's shortcut modifier: Cmd on macOS, Ctrl elsewhere.
     pub fn command(self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.logo
-        } else {
-            self.ctrl
-        }
+        crate::os::command(self)
     }
 }
 
