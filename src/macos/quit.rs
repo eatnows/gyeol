@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use objc2::{
     ffi,
-    runtime::{AnyObject, Sel},
+    runtime::{AnyObject, Bool, Sel},
     sel,
 };
 use objc2_app_kit::NSApplication;
@@ -51,6 +51,7 @@ pub(crate) fn install(notify: impl Fn() + Send + 'static) -> bool {
             c"Q@:@".as_ptr(),
         );
         // `added` is also false when an earlier window already added it, which is just as good.
-        added || class.responds_to(sel!(applicationShouldTerminate:))
+        // the raw BOOL is `bool` on Apple silicon but `i8` on Intel
+        Bool::from_raw(added).as_bool() || class.responds_to(sel!(applicationShouldTerminate:))
     }
 }
