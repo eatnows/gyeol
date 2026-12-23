@@ -91,7 +91,11 @@ pub(crate) fn pick_folder(_window: &Window) -> Option<PathBuf> {
 }
 
 /// Not implemented: every dialog counts as cancelled.
-pub(crate) fn pick_save_path(_default_name: &str, _filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub(crate) fn pick_save_path(
+    _window: &Window,
+    _default_name: &str,
+    _filters: &[(&str, &[&str])],
+) -> Option<PathBuf> {
     None
 }
 
