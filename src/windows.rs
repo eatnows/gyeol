@@ -18,6 +18,10 @@ use crate::{
 /// The system font. Korean and other scripts it lacks come from cosmic-text's Windows fallback list.
 pub(crate) const SANS_SERIF: Option<&str> = Some("Segoe UI");
 
+/// Whether winit reports touches and pens as touch events that have to be turned into mouse events here.
+/// Yes: winit takes them before the system can make mouse messages of them.
+pub(crate) const TOUCH_AS_MOUSE: bool = true;
+
 /// The shortcut modifier is Ctrl.
 pub(crate) fn command(mods: Modifiers) -> bool {
     mods.ctrl

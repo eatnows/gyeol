@@ -8,10 +8,16 @@
 //! | Platform | Pen data |
 //! |---|---|
 //! | macOS | implemented (NSEvent tablet data via an event monitor) |
-//! | Windows, Linux, others | **not implemented**: always [`PointerKind::Mouse`], pressure 1 while pressed |
+//! | Windows | pen and touch act as a mouse; pressure and tilt are **not implemented** |
+//! | Linux, others | **not implemented**: always [`PointerKind::Mouse`], pressure 1 while pressed |
 //!
 //! A platform that cannot supply a pen behaves exactly like before: a mouse.
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+use winit::event::TouchPhase;
 
 /// What is pointing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,9 +139,156 @@ impl PointerQueue {
     }
 }
 
+/// A contact that has not been heard of for this long no longer keeps others from being the pointer.
+const CONTACT_LOST: Duration = Duration::from_secs(1);
+/// Where the pointer is while nothing touches the screen: far from every element.
+const NOWHERE: (f32, f32) = (-1e6, -1e6);
+
+/// Turns the touch events of fingers and pens into those of a mouse with one button. The first contact is
+/// the pointer until it ends; further fingers are ignored, also after the first one was lifted.
+#[derive(Default)]
+pub(crate) struct TouchPointer {
+    contact: Option<(u64, Instant)>,
+    /// Every contact on the screen. What moves without being here is a pen hovering over it.
+    down: Vec<u64>,
+}
+
+/// What the mouse does, and where, in response to a touch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TouchAction {
+    Move((f32, f32)),
+    Press((f32, f32)),
+    Release((f32, f32)),
+}
+
+impl TouchPointer {
+    pub fn touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        pos: (f32, f32),
+        now: Instant,
+    ) -> Vec<TouchAction> {
+        use TouchAction::*;
+        let is_pointer = self.contact.is_some_and(|(c, _)| c == id);
+        match phase {
+            TouchPhase::Started => {
+                let mut actions = Vec::new();
+                // ponytail: winit does not tell when the system takes a contact away, so silence has to do.
+                // A finger held still that long also gives way; use the system's own message if winit adds it.
+                if let Some((_, seen)) = self.contact
+                    && now.duration_since(seen) >= CONTACT_LOST
+                {
+                    actions = self.cancel();
+                }
+                self.down.push(id);
+                if self.contact.is_none() {
+                    self.contact = Some((id, now));
+                    actions.extend([Move(pos), Press(pos)]);
+                }
+                actions
+            }
+            TouchPhase::Moved if is_pointer => {
+                self.contact = Some((id, now));
+                vec![Move(pos)]
+            }
+            TouchPhase::Moved if self.contact.is_none() && !self.down.contains(&id) => {
+                vec![Move(pos)]
+            }
+            TouchPhase::Moved => Vec::new(),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.down.retain(|d| *d != id);
+                if !is_pointer {
+                    return Vec::new();
+                }
+                if phase == TouchPhase::Cancelled {
+                    return self.cancel();
+                }
+                self.contact = None;
+                vec![Move(pos), Release(pos), Move(NOWHERE)]
+            }
+        }
+    }
+
+    /// Lets go of the button without clicking what is under it, when the contact will not end by itself.
+    pub fn cancel(&mut self) -> Vec<TouchAction> {
+        match self.contact.take() {
+            Some(_) => vec![TouchAction::Release(NOWHERE), TouchAction::Move(NOWHERE)],
+            None => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const AT: (f32, f32) = (5., 5.);
+
+    /// Feeds `(id, phase)` events that follow each other at once.
+    fn touch(touch: &mut TouchPointer, events: &[(u64, TouchPhase)]) -> Vec<TouchAction> {
+        let now = Instant::now();
+        events
+            .iter()
+            .flat_map(|(id, phase)| touch.touch(*id, *phase, AT, now))
+            .collect()
+    }
+
+    #[test]
+    fn a_tap_moves_there_clicks_and_leaves() {
+        use {TouchAction::*, TouchPhase::*};
+        assert_eq!(
+            touch(&mut TouchPointer::default(), &[(1, Started), (1, Ended)]),
+            [Move(AT), Press(AT), Move(AT), Release(AT), Move(NOWHERE)]
+        );
+    }
+
+    #[test]
+    fn other_fingers_are_ignored_even_after_the_first_is_lifted() {
+        use {TouchAction::*, TouchPhase::*};
+        let mut t = TouchPointer::default();
+        touch(&mut t, &[(1, Started)]);
+        assert_eq!(touch(&mut t, &[(2, Started), (2, Moved)]), []);
+        assert_eq!(touch(&mut t, &[(1, Moved)]), [Move(AT)]);
+        touch(&mut t, &[(1, Ended)]);
+        assert_eq!(touch(&mut t, &[(2, Moved), (2, Ended)]), []);
+        assert_eq!(touch(&mut t, &[(3, Started)]), [Move(AT), Press(AT)]);
+    }
+
+    #[test]
+    fn a_hovering_pen_moves_the_pointer_without_pressing() {
+        use {TouchAction::*, TouchPhase::*};
+        let mut t = TouchPointer::default();
+        assert_eq!(touch(&mut t, &[(1, Moved), (1, Ended)]), [Move(AT)]);
+    }
+
+    #[test]
+    fn a_cancelled_contact_is_released_over_nothing_and_the_next_tap_works() {
+        use {TouchAction::*, TouchPhase::*};
+        let mut t = TouchPointer::default();
+        touch(&mut t, &[(1, Started)]);
+        assert_eq!(t.cancel(), [Release(NOWHERE), Move(NOWHERE)]);
+        assert_eq!(t.cancel(), [], "nothing is held any more");
+        assert_eq!(touch(&mut t, &[(1, Moved)]), [], "it is not a hovering pen");
+        assert_eq!(touch(&mut t, &[(2, Started)]), [Move(AT), Press(AT)]);
+    }
+
+    #[test]
+    fn a_contact_that_went_silent_gives_way_to_a_new_one() {
+        use {TouchAction::*, TouchPhase::*};
+        let mut t = TouchPointer::default();
+        let start = Instant::now();
+        t.touch(1, Started, AT, start);
+        assert_eq!(
+            t.touch(2, Started, AT, start + CONTACT_LOST),
+            [Release(NOWHERE), Move(NOWHERE), Move(AT), Press(AT)]
+        );
+        assert_eq!(
+            touch(&mut t, &[(2, Ended), (1, Moved)]),
+            [Move(AT), Release(AT), Move(NOWHERE)],
+            "the old one is not a hovering pen if it was there after all"
+        );
+    }
 
     #[test]
     fn samples_are_matched_by_position_not_by_arrival_order() {

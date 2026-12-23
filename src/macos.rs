@@ -29,6 +29,10 @@ use winit::{
 /// The system font (San Francisco) is a queryable face with this name.
 pub(crate) const SANS_SERIF: Option<&str> = Some("System Font");
 
+/// Whether winit reports touches and pens as touch events that have to be turned into mouse events here.
+/// No: a pen moves the mouse pointer.
+pub(crate) const TOUCH_AS_MOUSE: bool = false;
+
 /// The shortcut modifier is Cmd.
 pub(crate) fn command(mods: Modifiers) -> bool {
     mods.logo

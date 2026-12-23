@@ -22,6 +22,7 @@ use crate::{
         Event, Ime, Key, KeyCode, Modifiers, MouseButton, NamedKey, PhysicalKey, ScrollDelta,
         SystemTheme, modifiers_event,
     },
+    pointer::TouchAction,
     renderer::{Acquired, Renderer},
     scene::{Rect, Scene},
     shaper::Shaper,
@@ -623,6 +624,7 @@ pub fn run_with(options: WindowOptions, app: impl App) -> Result<()> {
             skipped: 0,
         }),
         pen: None,
+        touch: Default::default(),
         dropped: Vec::new(),
         files_hovered: false,
     };
@@ -714,6 +716,7 @@ struct Shell<A: App> {
     system_events: Option<crate::os::SystemEvents>,
     trace: Option<RedrawTrace>,
     pen: Option<crate::os::PenInput>,
+    touch: crate::pointer::TouchPointer,
     /// Files of the drop in progress; winit reports them one by one, delivered together in `about_to_wait`.
     dropped: Vec<std::path::PathBuf>,
     files_hovered: bool,
@@ -773,20 +776,40 @@ impl<A: App> Shell<A> {
         }
     }
 
-    fn click_count(&mut self, button: MouseButton) -> u32 {
+    /// Delivers what touches make the mouse do.
+    fn touched(&mut self, actions: Vec<TouchAction>) {
+        let button = MouseButton::Left;
+        for action in actions {
+            match action {
+                // Not `self.cursor`: the mouse is still where it was, and its wheel and buttons go there.
+                TouchAction::Move(pos) => self.dispatch(Event::MouseMoved { pos }),
+                TouchAction::Press(pos) => {
+                    let click_count = self.click_count(button, pos);
+                    self.dispatch(Event::MousePressed {
+                        button,
+                        pos,
+                        click_count,
+                    });
+                }
+                TouchAction::Release(pos) => self.dispatch(Event::MouseReleased { button, pos }),
+            }
+        }
+    }
+
+    fn click_count(&mut self, button: MouseButton, at: (f32, f32)) -> u32 {
         let now = Instant::now();
         let count = match self.last_click {
-            Some((at, pos, b, count))
+            Some((when, pos, b, count))
                 if b == button
-                    && now.duration_since(at) < MULTI_CLICK_TIME
-                    && (pos.0 - self.cursor.0).abs() < MULTI_CLICK_DISTANCE
-                    && (pos.1 - self.cursor.1).abs() < MULTI_CLICK_DISTANCE =>
+                    && now.duration_since(when) < MULTI_CLICK_TIME
+                    && (pos.0 - at.0).abs() < MULTI_CLICK_DISTANCE
+                    && (pos.1 - at.1).abs() < MULTI_CLICK_DISTANCE =>
             {
                 count + 1
             }
             _ => 1,
         };
-        self.last_click = Some((now, self.cursor, button, count));
+        self.last_click = Some((now, at, button, count));
         count
     }
 }
@@ -914,7 +937,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 let pos = self.cursor;
                 match state {
                     ElementState::Pressed => {
-                        let click_count = self.click_count(button);
+                        let click_count = self.click_count(button, pos);
                         self.dispatch(Event::MousePressed {
                             button,
                             pos,
@@ -923,6 +946,11 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                     }
                     ElementState::Released => self.dispatch(Event::MouseReleased { button, pos }),
                 }
+            }
+            WindowEvent::Touch(t) if crate::os::TOUCH_AS_MOUSE => {
+                let pos = (t.location.x as f32 / scale, t.location.y as f32 / scale);
+                let actions = self.touch.touch(t.id, t.phase, pos, Instant::now());
+                self.touched(actions);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
@@ -980,7 +1008,14 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 }
                 self.dropped.push(path);
             }
-            WindowEvent::Focused(focused) => self.dispatch(Event::FocusChanged(focused)),
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    // The end of a contact may go to whatever took the focus (a dialog, say).
+                    let actions = self.touch.cancel();
+                    self.touched(actions);
+                }
+                self.dispatch(Event::FocusChanged(focused));
+            }
             WindowEvent::ThemeChanged(theme) => {
                 self.dispatch(Event::ThemeChanged(system_theme(theme)))
             }
