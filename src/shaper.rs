@@ -259,7 +259,7 @@ impl Fonts {
 
 impl Drop for Fonts {
     fn drop(&mut self) {
-        // A panic may have interrupted shaping and left scratch state behind.
+        // Dropped by unwinding: shaping may have stopped halfway, so do not pass this one on.
         if std::thread::panicking() {
             return;
         }
@@ -290,8 +290,8 @@ impl DerefMut for Fonts {
 /// frame is cheap.
 ///
 /// The list of installed fonts is read once per process, when the first `Shaper` is made, and later
-/// ones share it, so making one is cheap. A font installed after that is seen only after the app is
-/// restarted.
+/// ones share it, so making one is cheap. Fonts installed, removed or replaced after that, and a
+/// changed system locale, are seen only after the app is restarted.
 pub struct Shaper {
     fonts: Fonts,
     shaped: HashMap<ShapedKey, (Buffer, u64)>,
@@ -591,9 +591,12 @@ mod tests {
             shaper.fonts = Fonts::take(&OWN);
             shaper
         };
-        let (locale, db) = read_system_fonts();
+        // The reference is what `Shaper` used to build: cosmic-text's own font system, not ours.
+        let mut reference = FontSystem::new();
+        #[cfg(target_os = "macos")]
+        reference.db_mut().set_sans_serif_family("System Font");
         let mut fresh = shaper();
-        fresh.fonts.system = Some(FontSystem::new_with_locale_and_db(locale, db));
+        fresh.fonts.system = Some(reference);
         let expected = glyphs(&mut fresh);
         assert!(!expected.is_empty());
 
