@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/eatnows/gyeol/compare/v0.8.0...v0.8.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* give the unsupported systems' save dialog its window argument ([35c26f3](https://github.com/eatnows/gyeol/commit/35c26f39533dbd34f0c8895b01ae5bf2ea6edffc))
+
 ## [0.8.0](https://github.com/eatnows/gyeol/compare/v0.7.0...v0.8.0) (2026-12-23)
 
 
