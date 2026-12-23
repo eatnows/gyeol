@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/eatnows/gyeol/compare/v0.8.1...v0.8.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* build on Intel Macs ([011efaa](https://github.com/eatnows/gyeol/commit/011efaa2948c68f8929ceabfee5ad28e93ebbf8c))
+
 ## [0.8.1](https://github.com/eatnows/gyeol/compare/v0.8.0...v0.8.1) (2026-12-23)
 
 
