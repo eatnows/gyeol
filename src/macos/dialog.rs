@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
 use objc2_foundation::{MainThreadMarker, NSArray, NSString, NSURL};
+use winit::window::Window;
 
 /// The extensions of all `filters`, without dots; empty means "any file".
 fn extensions(filters: &[(&str, &[&str])]) -> Vec<String> {
@@ -43,17 +44,17 @@ enum Pick {
 }
 
 /// Shows the open panel and returns the chosen file; `None` when cancelled or off the main thread.
-pub fn pick_file(filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub fn pick_file(_window: &Window, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     pick(Pick::File, filters)
 }
 
 /// Shows the open panel for a file or a folder; `None` when cancelled or off the main thread.
-pub fn pick_path(filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub fn pick_path(_window: &Window, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
     pick(Pick::Either, filters)
 }
 
 /// Shows the open panel for a folder; `None` when cancelled or off the main thread.
-pub fn pick_folder() -> Option<PathBuf> {
+pub fn pick_folder(_window: &Window) -> Option<PathBuf> {
     pick(Pick::Folder, &[])
 }
 
@@ -78,7 +79,11 @@ fn pick(what: Pick, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
 }
 
 /// Shows the save panel, pre-filled with `default_name`; `None` when cancelled or off the main thread.
-pub fn pick_save_path(default_name: &str, filters: &[(&str, &[&str])]) -> Option<PathBuf> {
+pub fn pick_save_path(
+    _window: &Window,
+    default_name: &str,
+    filters: &[(&str, &[&str])],
+) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     // SAFETY: AppKit calls on the main thread with a panel we own.
     unsafe {

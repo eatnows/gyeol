@@ -116,7 +116,7 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn pick_file(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
-        crate::os::pick_file(filters)
+        crate::os::pick_file(self.0, filters)
     }
 
     fn toggle_maximized(&self) {
@@ -129,11 +129,11 @@ impl Platform for WindowPlatform<'_> {
     }
 
     fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
-        crate::os::pick_path(filters)
+        crate::os::pick_path(self.0, filters)
     }
 
     fn pick_folder(&self) -> Option<std::path::PathBuf> {
-        crate::os::pick_folder()
+        crate::os::pick_folder(self.0)
     }
 
     fn pick_save_path(
@@ -141,7 +141,7 @@ impl Platform for WindowPlatform<'_> {
         default_name: &str,
         filters: &[(&str, &[&str])],
     ) -> Option<std::path::PathBuf> {
-        crate::os::pick_save_path(default_name, filters)
+        crate::os::pick_save_path(self.0, default_name, filters)
     }
 }
 
@@ -359,8 +359,8 @@ impl<'a> Cx<'a> {
     /// Shows the system's modal "open file" dialog and returns the chosen path, or `None` if the user
     /// cancelled. `filters` are `(description, extensions)` pairs such as `("Images", &["png", "jpg"])`;
     /// empty allows any file. The dialog blocks the app until it closes. Implemented on macOS
-    /// (NSOpenPanel; the panel takes one combined extension list, so descriptions are not shown); on
-    /// other platforms this is **not implemented** and always returns `None`.
+    /// (NSOpenPanel; the panel takes one combined extension list, so descriptions are not shown) and
+    /// Windows; on other platforms this is **not implemented** and always returns `None`.
     pub fn pick_file(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
         self.platform.pick_file(filters)
     }
@@ -383,14 +383,15 @@ impl<'a> Cx<'a> {
     }
 
     /// Like [`Cx::pick_file`], but the user may choose a file matching `filters` **or a folder**
-    /// (and create one in the dialog). Folders are not filtered. macOS only (NSOpenPanel); **not
-    /// implemented** elsewhere, where it returns `None`.
+    /// (and create one in the dialog). Folders are not filtered. macOS (NSOpenPanel) and
+    /// Windows, whose dialog cannot offer both and so chooses files only; **not implemented**
+    /// elsewhere, where it returns `None`.
     pub fn pick_path(&self, filters: &[(&str, &[&str])]) -> Option<std::path::PathBuf> {
         self.platform.pick_path(filters)
     }
 
     /// Shows the system's modal "choose folder" dialog (files cannot be chosen; new folders can be
-    /// created) and returns the folder, or `None` if cancelled. macOS only; **not implemented**
+    /// created) and returns the folder, or `None` if cancelled. macOS and Windows; **not implemented**
     /// elsewhere, where it returns `None`.
     pub fn pick_folder(&self) -> Option<std::path::PathBuf> {
         self.platform.pick_folder()
@@ -398,7 +399,7 @@ impl<'a> Cx<'a> {
 
     /// Shows the system's modal "save" dialog pre-filled with `default_name` and returns the chosen
     /// path (the file is not created), or `None` if cancelled. `filters` as for [`Cx::pick_file`].
-    /// macOS only (NSSavePanel); **not implemented** elsewhere, where it returns `None`.
+    /// macOS (NSSavePanel) and Windows; **not implemented** elsewhere, where it returns `None`.
     pub fn pick_save_path(
         &self,
         default_name: &str,
