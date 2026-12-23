@@ -39,6 +39,11 @@ pub(crate) fn word(mods: Modifiers) -> bool {
     mods.alt
 }
 
+/// How to reach the GPU for a window: wgpu's defaults also give a transparent surface.
+pub(crate) fn gpu_instance(_transparent: bool) -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor::new_without_display_handle()
+}
+
 /// Adds what `options` asks for that has to be known when the window is created.
 pub(crate) fn window_attributes(
     attributes: WindowAttributes,

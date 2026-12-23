@@ -4,7 +4,8 @@
 //!     GYEOL_MATERIAL=hud GYEOL_APPEARANCE=dark cargo run --example vibrancy
 //!
 //! `GYEOL_MATERIAL`: under-window (default), hud, sidebar, popover, menu, fullscreen, under-page, titlebar.
-//! `GYEOL_APPEARANCE`: system (default), dark, light. Both are ignored outside macOS.
+//! `GYEOL_APPEARANCE`: system (default), dark, light.
+//! The material is ignored outside macOS.
 use gyeol::{
     Appearance, Color, Cx, Element, Material, View, WindowOptions, div, run_view_with, text,
 };

@@ -519,8 +519,9 @@ pub struct WindowOptions {
     pub vibrancy: bool,
     /// macOS: the vibrancy recipe; see [`Material`]. Needs `vibrancy`. Ignored elsewhere.
     pub vibrancy_material: Material,
-    /// macOS: force a light or dark window, whatever the system setting. This decides how the vibrancy
-    /// material is tinted and what [`Cx::system_theme`] reports. Ignored elsewhere.
+    /// macOS and Windows: force a light or dark window, whatever the system setting. This decides how the
+    /// title bar and the macOS vibrancy material are tinted and what [`Cx::system_theme`] reports.
+    /// Ignored elsewhere.
     pub appearance: Appearance,
     /// macOS: deliver every mouse and pen movement instead of letting AppKit merge them to one per
     /// frame, so [`Cx::pointer_samples`] holds the device's full-rate samples. Costs more events.

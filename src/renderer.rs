@@ -357,7 +357,7 @@ impl Renderer {
         let size = window.inner_size();
         let scale_factor = window.scale_factor() as f32;
 
-        let instance = wgpu::Instance::default();
+        let instance = wgpu::Instance::new(crate::os::gpu_instance(transparent));
         let surface = instance
             .create_surface(window)
             .map_err(err("create surface"))?;

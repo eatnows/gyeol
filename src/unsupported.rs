@@ -2,6 +2,9 @@
 //!
 //! This is also the list of what an operating system module has to provide. What is marked
 //! "Not implemented" is **missing** on such a system (see `os` in `lib.rs`).
+// Windows takes only the parts it does not implement itself.
+#![cfg_attr(target_os = "windows", allow(dead_code))]
+
 use std::path::PathBuf;
 
 use winit::window::{Window, WindowAttributes};
@@ -23,6 +26,11 @@ pub(crate) fn command(mods: Modifiers) -> bool {
 /// The modifier that makes caret movement and deletion go by words is Ctrl.
 pub(crate) fn word(mods: Modifiers) -> bool {
     mods.ctrl
+}
+
+/// How to reach the GPU for a window: wgpu's defaults.
+pub(crate) fn gpu_instance(_transparent: bool) -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor::new_without_display_handle()
 }
 
 /// Not implemented: the options that need the operating system are ignored.
