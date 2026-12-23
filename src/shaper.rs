@@ -592,6 +592,7 @@ mod tests {
             shaper
         };
         // The reference is what `Shaper` used to build: cosmic-text's own font system, not ours.
+        #[allow(unused_mut)]
         let mut reference = FontSystem::new();
         #[cfg(target_os = "macos")]
         reference.db_mut().set_sans_serif_family("System Font");
