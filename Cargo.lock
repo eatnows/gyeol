@@ -697,6 +697,7 @@ dependencies = [
  "taffy",
  "tiny-skia",
  "wgpu",
+ "windows",
  "winit",
 ]
 

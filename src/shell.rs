@@ -408,8 +408,9 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether the user turned on the system's "Reduce motion" accessibility option, so animations
-    /// (spinners, transitions) should be calmed or skipped. macOS only; false elsewhere and in
-    /// headless snapshots. [`Event::DisplayOptionsChanged`] is sent when it changes.
+    /// (spinners, transitions) should be calmed or skipped. On Windows: whether "Animation effects" is
+    /// off. False on other systems and in headless snapshots. [`Event::DisplayOptionsChanged`] is sent
+    /// when it changes.
     ///
     /// ```ignore
     /// fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -423,8 +424,8 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether the user turned on the system's "Reduce transparency" accessibility option, so translucent
-    /// glass should give way to solid colors. macOS only; false elsewhere. [`Event::DisplayOptionsChanged`]
-    /// is sent when it changes.
+    /// glass should give way to solid colors. On Windows: whether "Transparency effects" is off. False on
+    /// other systems. [`Event::DisplayOptionsChanged`] is sent when it changes.
     pub fn reduce_transparency(&self) -> bool {
         self.platform.reduce_transparency()
     }
