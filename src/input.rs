@@ -627,7 +627,8 @@ impl TextInput {
     // ---- keyboard ----------------------------------------------------------------------------
 
     /// Which end of its line a key moves the caret to (`false`: start, `true`: end), if it is one of the
-    /// keys that do: Home and End, Cmd+Left and Cmd+Right, and Ctrl+A and Ctrl+E on macOS.
+    /// keys that do: Home and End, Left and Right with the system's modifier for it (Cmd on macOS, none on
+    /// Windows), and Ctrl+A and Ctrl+E on macOS.
     fn line_edge(&self, key: &Key, mods: Modifiers) -> Option<bool> {
         let emacs = |c: &str, letter: &str| {
             self.emacs_keys && mods.ctrl && !mods.command() && c.eq_ignore_ascii_case(letter)
@@ -635,8 +636,8 @@ impl TextInput {
         match key {
             Key::Named(NamedKey::Home) if !mods.command() => Some(false),
             Key::Named(NamedKey::End) if !mods.command() => Some(true),
-            Key::Named(NamedKey::ArrowLeft) if mods.command() => Some(false),
-            Key::Named(NamedKey::ArrowRight) if mods.command() => Some(true),
+            Key::Named(NamedKey::ArrowLeft) if crate::os::line(mods) => Some(false),
+            Key::Named(NamedKey::ArrowRight) if crate::os::line(mods) => Some(true),
             Key::Char(c) if emacs(c, "a") => Some(false),
             Key::Char(c) if emacs(c, "e") => Some(true),
             _ => None,
@@ -680,7 +681,7 @@ impl TextInput {
             Key::Named(NamedKey::Enter) => return InputChange::Submitted,
             Key::Named(NamedKey::Tab) => return InputChange::Tab { back: shift },
             Key::Named(NamedKey::Escape) => return InputChange::Escape,
-            Key::Named(NamedKey::Backspace) if mods.command() => self.delete_to_start(),
+            Key::Named(NamedKey::Backspace) if crate::os::line(mods) => self.delete_to_start(),
             Key::Named(NamedKey::Backspace) => self.backspace(word),
             Key::Named(NamedKey::Delete) => self.delete(word),
             Key::Named(NamedKey::ArrowLeft) => self.move_left(word, shift),
@@ -1616,6 +1617,23 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "windows")]
+    fn control_with_the_arrows_and_backspace_goes_by_words() {
+        let mut h = host();
+        h.click(NAME_AT);
+        type_str(&mut h, "one two three");
+        h.set_modifiers(Modifiers {
+            ctrl: true,
+            ..Default::default()
+        });
+        h.key(Key::Named(NamedKey::ArrowLeft), None);
+        assert_eq!(h.state().name.caret(), 8);
+        h.key(Key::Named(NamedKey::Backspace), None);
+        assert_eq!(h.state().name.text(), "one three");
+        assert_eq!(h.state().name.caret(), 4);
+    }
+
+    #[test]
     fn the_emacs_keys_are_on_until_the_app_turns_them_off() {
         let mut input = TextInput::new();
         assert!(input.is_emacs_keys());
@@ -2135,19 +2153,22 @@ mod tests {
             assert_eq!(input(&h).caret(), KOREAN.len(), "Cmd+Down: end of the text");
             press_with(&mut h, cmd(), NamedKey::ArrowUp);
             assert_eq!(input(&h).caret(), 0, "Cmd+Up: start of the text");
-            press_with(&mut h, cmd(), NamedKey::ArrowRight);
-            assert_eq!(
-                input(&h).caret(),
-                lines[0].end,
-                "Cmd+Right: end of the first line"
-            );
-            press_with(&mut h, cmd(), NamedKey::ArrowLeft);
-            assert_eq!(input(&h).caret(), 0);
+            if crate::os::line(cmd()) {
+                press_with(&mut h, cmd(), NamedKey::ArrowRight);
+                assert_eq!(
+                    input(&h).caret(),
+                    lines[0].end,
+                    "Cmd+Right: end of the first line"
+                );
+                press_with(&mut h, cmd(), NamedKey::ArrowLeft);
+                assert_eq!(input(&h).caret(), 0);
+            }
             press_with(&mut h, shift(), NamedKey::End);
             assert_eq!(input(&h).selection(), (0, lines[0].end));
         }
 
         #[test]
+        #[cfg(not(target_os = "windows"))] // goes by words there
         fn cmd_backspace_deletes_to_the_start_of_the_line() {
             let mut h = area("one\ntwo three", None);
             press_with(&mut h, cmd(), NamedKey::Backspace);

@@ -28,6 +28,12 @@ pub(crate) fn word(mods: Modifiers) -> bool {
     mods.ctrl
 }
 
+/// Whether the arrow and Backspace keys go to the end of the line with `mods` held: never, Home and End do
+/// that and Ctrl goes by words.
+pub(crate) fn line(_mods: Modifiers) -> bool {
+    false
+}
+
 /// How to reach the GPU for a window. A swapchain made from the window handle is always opaque, so a
 /// transparent window needs one that goes through DirectComposition, which only DX12 offers.
 pub(crate) fn gpu_instance(transparent: bool) -> wgpu::InstanceDescriptor {

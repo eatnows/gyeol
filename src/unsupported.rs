@@ -28,6 +28,11 @@ pub(crate) fn word(mods: Modifiers) -> bool {
     mods.ctrl
 }
 
+/// Whether the arrow and Backspace keys go to the end of the line with `mods` held (Ctrl, before going by words).
+pub(crate) fn line(mods: Modifiers) -> bool {
+    mods.ctrl
+}
+
 /// How to reach the GPU for a window: wgpu's defaults.
 pub(crate) fn gpu_instance(_transparent: bool) -> wgpu::InstanceDescriptor {
     wgpu::InstanceDescriptor::new_without_display_handle()
