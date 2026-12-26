@@ -164,7 +164,8 @@ impl TextInput {
     /// Turns password-style masking on or off (off by default). While masked the field draws one
     /// `•` per character and never puts its text on the clipboard ([`copy`](Self::copy) and
     /// [`cut`](Self::cut) do nothing; paste still works). [`text`](Self::text) stays the plain text,
-    /// and the caret, selection, clicks and composition all follow the masked display.
+    /// and the caret, selection, clicks and composition all follow the masked display. Moving, selecting and
+    /// deleting by words take the whole text as one word, so that they do not show where its spaces are.
     pub fn set_masked(&mut self, masked: bool) {
         self.masked = masked;
     }
@@ -514,8 +515,12 @@ impl TextInput {
         self.settle();
     }
 
-    /// The word around `index`; just after a word still picks that word, in whitespace it is empty.
+    /// The word around `index`; just after a word still picks that word, in whitespace it is empty. In a
+    /// [masked](Self::set_masked) field it is the whole text.
     pub fn word_at(&self, index: usize) -> (usize, usize) {
+        if self.masked {
+            return (0, self.text.len());
+        }
         let on_word = |i: usize| self.text[i..].chars().next().is_some_and(is_word);
         let start = if index > 0 && !on_word(index) {
             self.prev(index)
@@ -566,6 +571,9 @@ impl TextInput {
     }
 
     fn word_start(&self, from: usize) -> usize {
+        if self.masked {
+            return 0;
+        }
         let mut i = from;
         while i > 0 && !is_word(self.text[..i].chars().next_back().unwrap()) {
             i = self.prev(i);
@@ -578,7 +586,9 @@ impl TextInput {
 
     /// Where going right by words from `from` ends, as text fields of this system do it.
     fn word_right(&self, from: usize) -> usize {
-        if crate::os::TO_NEXT_WORD {
+        if self.masked {
+            self.text.len()
+        } else if crate::os::TO_NEXT_WORD {
             self.next_word(from)
         } else {
             self.word_end(from)
@@ -2001,6 +2011,44 @@ mod tests {
         );
         assert_eq!(t.shown(), "••••");
         assert_eq!(t.text(), "a한😀é", "the plain text is untouched");
+    }
+
+    #[test]
+    fn a_masked_field_is_one_word_so_that_its_spaces_do_not_show() {
+        // "correct horse, battery" with the caret inside the second word.
+        let at = |masked: bool| {
+            let mut t = TextInput::with_text("correct horse, battery");
+            t.set_masked(masked);
+            t.move_to(10, false);
+            t
+        };
+        let len = at(true).text().len();
+        let mut t = at(true);
+        t.move_left(true, false);
+        assert_eq!(t.caret(), 0);
+        t.move_right(true, false);
+        assert_eq!(t.caret(), len);
+        let mut t = at(true);
+        t.move_left(true, true);
+        assert_eq!(t.selection(), (0, 10));
+        let mut t = at(true);
+        t.move_right(true, true);
+        assert_eq!(t.selection(), (10, len));
+        let mut t = at(true);
+        t.backspace(true);
+        assert_eq!(t.text(), "rse, battery");
+        let mut t = at(true);
+        t.delete(true);
+        assert_eq!(t.text(), "correct ho");
+        // Also on a space, where a double click in a plain field selects nothing.
+        for index in [0, 7, 10, 14, len] {
+            let mut t = at(true);
+            t.select_word_at(index);
+            assert_eq!(t.selection(), (0, len), "double click at {index}");
+        }
+        let mut t = at(false);
+        t.select_word_at(10);
+        assert_eq!(t.selected_text(), "horse", "a plain field keeps its words");
     }
 
     #[test]
