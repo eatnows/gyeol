@@ -705,7 +705,8 @@ mod tests {
         let plain = shaper.width("Hello world", 16.);
         let bold = shaper.width("Hello world", TextStyle::new(16.).bold());
         assert!(bold > plain, "bold text is wider: {bold} vs {plain}");
-        let mono = |s: &mut Shaper, t: &str| s.width(t, TextStyle::new(16.).family("Menlo"));
+        let mono =
+            |s: &mut Shaper, t: &str| s.width(t, TextStyle::new(16.).family(crate::os::MONOSPACE));
         assert_eq!(
             mono(&mut shaper, "iiiiii"),
             mono(&mut shaper, "WWWWWW"),
@@ -785,7 +786,7 @@ mod tests {
     #[test]
     fn a_span_family_can_be_chosen_at_run_time() {
         let mut shaper = Shaper::new();
-        let chosen = String::from("Menlo");
+        let chosen = String::from(crate::os::MONOSPACE);
         let mono = [
             Span::new("iiiiii").family(chosen.clone()),
             Span::new("WWWWWW").family(chosen),
@@ -801,8 +802,8 @@ mod tests {
     fn a_span_font_overrides_the_elements() {
         let mut shaper = Shaper::new();
         let mono = [
-            Span::new("iiiiii").family("Menlo"),
-            Span::new("WWWWWW").family("Menlo"),
+            Span::new("iiiiii").family(crate::os::MONOSPACE),
+            Span::new("WWWWWW").family(crate::os::MONOSPACE),
         ];
         let runs = shaper.span_runs(&mono, 16., None);
         assert!((runs[0].rect.w - runs[1].rect.w).abs() < 0.01);

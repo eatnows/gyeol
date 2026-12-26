@@ -18,6 +18,10 @@ use crate::{
 /// The name of the system's sans-serif font. Not implemented: whatever cosmic-text sets.
 pub(crate) const SANS_SERIF: Option<&str> = None;
 
+/// A fixed-width font for tests.
+#[cfg(test)]
+pub(crate) const MONOSPACE: &str = "DejaVu Sans Mono";
+
 /// Whether winit reports touches and pens as touch events that have to be turned into mouse events here.
 /// Not implemented: touches are ignored.
 pub(crate) const TOUCH_AS_MOUSE: bool = false;

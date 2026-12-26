@@ -29,6 +29,10 @@ use winit::{
 /// The system font (San Francisco) is a queryable face with this name.
 pub(crate) const SANS_SERIF: Option<&str> = Some("System Font");
 
+/// A fixed-width font every system of this kind has, for tests.
+#[cfg(test)]
+pub(crate) const MONOSPACE: &str = "Menlo";
+
 /// Whether winit reports touches and pens as touch events that have to be turned into mouse events here.
 /// No: a pen moves the mouse pointer.
 pub(crate) const TOUCH_AS_MOUSE: bool = false;
