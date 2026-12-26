@@ -1,4 +1,4 @@
-//! **gyeol** (결): a native UI toolkit for Rust, written from scratch on winit, wgpu and cosmic-text.
+//! **gyeol**: a native UI toolkit for Rust, written from scratch on winit, wgpu and cosmic-text.
 //!
 //! Early days: a renderer-agnostic [`Scene`], a wgpu [`Renderer`], a [`Shaper`] for measuring text,
 //! input [`Event`]s (including input-method composition for Korean and friends), and a [`shell`]

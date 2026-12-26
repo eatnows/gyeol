@@ -1600,7 +1600,7 @@ mod tests {
 
     #[test]
     fn decomposed_hangul_and_combining_marks_move_as_one_character() {
-        // 한 as conjoining jamo: choseong + jungseong + jongseong
+        // One syllable as conjoining jamo: choseong + jungseong + jongseong
         let mut t = TextInput::with_text("a\u{1112}\u{1161}\u{11ab}b");
         t.move_left(false, false);
         t.move_left(false, false);

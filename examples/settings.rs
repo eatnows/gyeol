@@ -180,7 +180,7 @@ impl Settings {
                     .text_size(size as f32)
                     .text_color(p.text)
                     .child(text("fn main() {"))
-                    .child(text("    println!(\"Hello, 결\");"))
+                    .child(text("    println!(\"Hello, gyeol\");"))
                     .child(text("}")),
             )
     }

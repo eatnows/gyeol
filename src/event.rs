@@ -110,13 +110,13 @@ pub enum Key {
 
 /// A key by where it sits on the keyboard, whatever the layout or input language says it types.
 ///
-/// [`Key`] answers "what does this key mean now" (`"ㅁ"` under a Korean layout, `"q"` under AZERTY where QWERTY
+/// [`Key`] answers "what does this key mean now" (`"ф"` under a Russian layout, `"q"` under AZERTY where QWERTY
 /// has `"a"`); a `KeyCode` answers "which key was it". Use it when the position matters (WASD movement, a
 /// shortcut that must stay on the same key in every layout) or to tell the left and right modifier keys apart.
 ///
 /// Names and meaning follow the web's `KeyboardEvent.code`, with one difference: the Cmd / Windows key is
 /// `SuperLeft` / `SuperRight` (the web calls it `MetaLeft` / `MetaRight`). Letter and symbol keys are named for
-/// their place on a US keyboard, so `KeyA` is the key right of Caps Lock even where it is labelled `Q` or `ㅁ`.
+/// their place on a US keyboard, so `KeyA` is the key right of Caps Lock even where it is labelled `Q` or `Ф`.
 /// `Lang1` and `Lang2` are the Hangul/Eisu/Kana keys, which only some keyboards have, and `IntlBackslash`,
 /// `IntlRo` and `IntlYen` exist on ISO and JIS keyboards only.
 ///
@@ -320,7 +320,7 @@ pub enum Event {
     },
     KeyDown {
         key: Key,
-        /// The same key by position, whatever the layout: `KeyA` for `Key::Char("ㅁ")` under a Korean layout.
+        /// The same key by position, whatever the layout: `KeyA` for `Key::Char("ф")` under a Russian layout.
         /// A modifier key pressed on its own arrives as `Key::Other` with its code (`ShiftLeft`, …).
         physical: PhysicalKey,
         /// Text this key press types (never control characters). Ignore it while a shortcut modifier is held.

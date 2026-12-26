@@ -480,7 +480,7 @@ impl<S: View> TestHost<S> {
     }
 
     /// Presses the key at `physical`, which types `key` under the layout being simulated, e.g.
-    /// `Key::Char("ㅁ".into())` on `PhysicalKey::Code(KeyCode::KeyA)`.
+    /// `Key::Char("ф".into())` on `PhysicalKey::Code(KeyCode::KeyA)`.
     pub fn key_with(&mut self, key: Key, physical: PhysicalKey, text: Option<&str>) -> &Scene {
         self.event(Event::KeyDown {
             key,
