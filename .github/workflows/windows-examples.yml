@@ -1,0 +1,29 @@
+name: Windows examples
+# Builds the examples that show what only a real Windows screen or pen can confirm, to download and run without
+# installing anything:
+#   gh workflow run windows-examples.yml --ref <branch>
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static # runs without the Visual C++ runtime installed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --example pen --example vibrancy --example textinput --example files
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gyeol-windows-examples
+          path: |
+            target/release/examples/pen.exe
+            target/release/examples/vibrancy.exe
+            target/release/examples/textinput.exe
+            target/release/examples/files.exe
+          if-no-files-found: error
+          retention-days: 3
