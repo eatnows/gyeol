@@ -1,11 +1,11 @@
 # gyeol
 
-gyeol (결) is an early-stage native UI toolkit for Rust. It combines a declarative view API with
+gyeol is an early-stage native UI toolkit for Rust. It combines a declarative view API with
 [winit](https://github.com/rust-windowing/winit), [wgpu](https://wgpu.rs),
 [cosmic-text](https://github.com/pop-os/cosmic-text), and [taffy](https://github.com/DioxusLabs/taffy).
 
-**Status:** Experimental; APIs may change. macOS is the only supported platform. gyeol is not yet
-published on crates.io.
+**Status:** Experimental; APIs may change. macOS is the main platform. Windows is supported except for
+pen pressure and the macOS-only window effects, such as vibrancy. Other systems have no platform code yet.
 
 ![Settings example showing an editor font-size control and a code preview](docs/images/settings.png)
 
@@ -15,15 +15,14 @@ try it interactively.
 
 ## Install
 
-Add gyeol as a Git dependency in your project's `Cargo.toml`, pinned to a published release tag:
+Add gyeol from [crates.io](https://crates.io/crates/gyeol):
 
-```toml
-[dependencies]
-gyeol = { git = "https://github.com/eatnows/gyeol", tag = "v0.0.2" }
+```sh
+cargo add gyeol
 ```
 
-See [Releases](https://github.com/eatnows/gyeol/releases) for other available versions. Building
-requires Rust with support for the 2024 edition and the macOS development tools.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release. Building requires Rust with support
+for the 2024 edition and, on macOS, the Xcode command line tools.
 
 ## Quick start
 
@@ -60,7 +59,7 @@ From a checkout of the repository:
 ```sh
 cargo run --example hello        # scenes, shapes, and text
 cargo run --example settings     # flexbox layout, hover, and click handlers
-cargo run --example textinput    # text input, keyboard, and IME composition
+cargo run --example textinput    # text input, IME composition, and marked text ranges
 cargo run --example textarea     # multiline input with a chat composer
 cargo run --example rich_text    # styled, clickable text spans
 cargo run --example filelist     # virtualized list with 100,000 rows
