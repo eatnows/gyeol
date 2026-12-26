@@ -2,12 +2,13 @@
 //!
 //! This is also the list of what an operating system module has to provide. What is marked
 //! "Not implemented" is **missing** on such a system (see `os` in `lib.rs`).
-// Windows takes only the parts it does not implement itself.
-#![cfg_attr(target_os = "windows", allow(dead_code))]
 
 use std::path::PathBuf;
 
-use winit::window::{Window, WindowAttributes};
+use winit::{
+    event::Touch,
+    window::{Window, WindowAttributes},
+};
 
 use crate::{
     event::Modifiers,
@@ -113,5 +114,9 @@ impl PenInput {
 
     pub fn take(&mut self, _pos: (f32, f32)) -> (Vec<PointerSample>, Option<PointerSample>) {
         (Vec::new(), None)
+    }
+
+    pub fn touch(&mut self, _touch: &Touch, _pos: (f32, f32)) -> Option<PointerSample> {
+        None
     }
 }

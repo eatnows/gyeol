@@ -22,6 +22,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::MainThreadMarker;
 use winit::{
+    event::Touch,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
@@ -86,6 +87,11 @@ impl PenInput {
     /// Pen data for the winit pointer event at `pos`.
     pub fn take(&mut self, pos: (f32, f32)) -> (Vec<PointerSample>, Option<PointerSample>) {
         self.queue.borrow_mut().take(pos)
+    }
+
+    /// Nothing: a pen moves the mouse here (see `TOUCH_AS_MOUSE`).
+    pub fn touch(&mut self, _touch: &Touch, _pos: (f32, f32)) -> Option<PointerSample> {
+        None
     }
 }
 

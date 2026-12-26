@@ -1,18 +1,17 @@
-//! Windows: transparent windows, a forced light or dark window, file dialogs, display options, shortcuts and
-//! the system font.
-//!
-//! What is re-exported from `unsupported` below is not implemented on Windows yet.
+//! Windows: transparent windows, a forced light or dark window, file dialogs, display options, pens,
+//! shortcuts and the system font.
 mod dialog;
 mod display;
+mod pen;
 
 pub(crate) use dialog::{pick_file, pick_folder, pick_path, pick_save_path};
 pub(crate) use display::{SystemEvents, reduce_motion, reduce_transparency};
+pub(crate) use pen::PenInput;
 use winit::{
     platform::windows::WindowAttributesExtWindows,
     window::{Theme, Window, WindowAttributes},
 };
 
-pub(crate) use crate::unsupported::PenInput;
 use crate::{
     event::Modifiers,
     shell::{Appearance, WindowOptions},

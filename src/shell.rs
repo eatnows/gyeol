@@ -22,7 +22,7 @@ use crate::{
         Event, Ime, Key, KeyCode, Modifiers, MouseButton, NamedKey, PhysicalKey, ScrollDelta,
         SystemTheme, modifiers_event,
     },
-    pointer::TouchAction,
+    pointer::{PointerSample, TouchAction, with_readings},
     renderer::{Acquired, Renderer},
     scene::{Rect, Scene},
     shaper::Shaper,
@@ -528,7 +528,7 @@ pub struct WindowOptions {
     pub appearance: Appearance,
     /// macOS: deliver every mouse and pen movement instead of letting AppKit merge them to one per
     /// frame, so [`Cx::pointer_samples`] holds the device's full-rate samples. Costs more events.
-    /// Applies to the whole app. Ignored elsewhere (pen input is not implemented there).
+    /// Applies to the whole app. Ignored elsewhere; Windows always delivers every pen movement.
     pub raw_pointer_samples: bool,
 }
 
@@ -727,10 +727,6 @@ struct Shell<A: App> {
 impl<A: App> Shell<A> {
     /// Hands `event` to the app, then draws a new frame.
     fn dispatch(&mut self, event: Event) {
-        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
-            return;
-        };
-        let platform = WindowPlatform(window);
         // Pen data the platform saw for this pointer event.
         let (samples, current) = match (&event, self.pen.as_mut()) {
             (
@@ -741,6 +737,20 @@ impl<A: App> Shell<A> {
             ) => pen.take(*pos),
             _ => (Vec::new(), None),
         };
+        self.dispatch_with(event, samples, current);
+    }
+
+    /// [`Shell::dispatch`] with the pointer readings that belong to `event`.
+    fn dispatch_with(
+        &mut self,
+        event: Event,
+        samples: Vec<PointerSample>,
+        current: Option<PointerSample>,
+    ) {
+        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
+        let platform = WindowPlatform(window);
         let mut cx = Cx::new(
             &mut self.shaper,
             self.modifiers,
@@ -778,23 +788,21 @@ impl<A: App> Shell<A> {
         }
     }
 
-    /// Delivers what touches make the mouse do.
-    fn touched(&mut self, actions: Vec<TouchAction>) {
+    /// Delivers what a touch makes the mouse do, with the pen's reading if a pen caused it.
+    fn touched(&mut self, actions: Vec<TouchAction>, sample: Option<PointerSample>) {
         let button = MouseButton::Left;
-        for action in actions {
-            match action {
+        for (action, samples, current) in with_readings(actions, sample) {
+            let event = match action {
                 // Not `self.cursor`: the mouse is still where it was, and its wheel and buttons go there.
-                TouchAction::Move(pos) => self.dispatch(Event::MouseMoved { pos }),
-                TouchAction::Press(pos) => {
-                    let click_count = self.click_count(button, pos);
-                    self.dispatch(Event::MousePressed {
-                        button,
-                        pos,
-                        click_count,
-                    });
-                }
-                TouchAction::Release(pos) => self.dispatch(Event::MouseReleased { button, pos }),
-            }
+                TouchAction::Move(pos) => Event::MouseMoved { pos },
+                TouchAction::Press(pos) => Event::MousePressed {
+                    button,
+                    pos,
+                    click_count: self.click_count(button, pos),
+                },
+                TouchAction::Release(pos) => Event::MouseReleased { button, pos },
+            };
+            self.dispatch_with(event, samples, current);
         }
     }
 
@@ -951,8 +959,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
             }
             WindowEvent::Touch(t) if crate::os::TOUCH_AS_MOUSE => {
                 let pos = (t.location.x as f32 / scale, t.location.y as f32 / scale);
+                let sample = self.pen.as_mut().and_then(|pen| pen.touch(&t, pos));
                 let actions = self.touch.touch(t.id, t.phase, pos, Instant::now());
-                self.touched(actions);
+                self.touched(actions, sample);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
@@ -1014,7 +1023,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 if !focused {
                     // The end of a contact may go to whatever took the focus (a dialog, say).
                     let actions = self.touch.cancel();
-                    self.touched(actions);
+                    self.touched(actions, None);
                 }
                 self.dispatch(Event::FocusChanged(focused));
             }

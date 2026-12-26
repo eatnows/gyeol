@@ -1,6 +1,6 @@
-//! Pen pressure: drag to draw dots whose size follows the pressure (a pen on macOS; a mouse draws a
-//! constant size). The readout shows the pointer kind, pressure and tilt of the latest sample. The
-//! eraser end of a stylus paints in the paper color.
+//! Pen pressure: drag to draw dots whose size follows the pressure (a pen on macOS or Windows; a mouse
+//! draws a constant size). The readout shows the pointer kind, pressure and tilt of the latest sample.
+//! The eraser end of a stylus paints in the paper color.
 //!
 //!     cargo run --example pen
 //!     cargo run --example pen --features snapshot -- --snapshot out.png [scale]   # headless, synthetic stroke
