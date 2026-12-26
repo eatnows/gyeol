@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/eatnows/gyeol/compare/v0.9.0...v0.10.0) (2026-12-26)
+
+
+### Features
+
+* read pen pressure, tilt and the eraser on Windows ([7d79249](https://github.com/eatnows/gyeol/commit/7d792493dbba65244586b09a7df7ba6d6ab39cdf))
+
+
+### Bug Fixes
+
+* do not show where the spaces of a masked field are ([e0e4602](https://github.com/eatnows/gyeol/commit/e0e460296a1a494387f22b9a1bff554b0428b128))
+
 ## [0.9.0](https://github.com/eatnows/gyeol/compare/v0.8.2...v0.9.0) (2026-12-26)
 
 
