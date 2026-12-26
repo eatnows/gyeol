@@ -4,8 +4,9 @@ gyeol is an early-stage native UI toolkit for Rust. It combines a declarative vi
 [winit](https://github.com/rust-windowing/winit), [wgpu](https://wgpu.rs),
 [cosmic-text](https://github.com/pop-os/cosmic-text), and [taffy](https://github.com/DioxusLabs/taffy).
 
-**Status:** Experimental; APIs may change. macOS is the main platform. Windows is supported except for
-pen pressure and the macOS-only window effects, such as vibrancy. Other systems have no platform code yet.
+**Status:** Experimental; APIs may change. macOS is the main platform. Windows is supported too, except for
+a few window options that [`WindowOptions`](src/shell.rs) marks as macOS-only. Other systems have no
+platform code yet.
 
 ![Settings example showing an editor font-size control and a code preview](docs/images/settings.png)
 
@@ -22,7 +23,8 @@ cargo add gyeol
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release. Building requires Rust with support
-for the 2024 edition and, on macOS, the Xcode command line tools.
+for the 2024 edition and the system's build tools: the Xcode command line tools on macOS, the Visual Studio
+Build Tools with C++ on Windows.
 
 ## Quick start
 
