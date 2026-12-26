@@ -6,8 +6,9 @@ Human-facing rules live in [CONTRIBUTING.md](CONTRIBUTING.md); do not duplicate 
 
 ## What this is
 
-**gyeol** (결) is a native UI toolkit for Rust on winit, wgpu, cosmic-text and taffy. It is a library: other
-projects depend on its public API, so every `pub` item is a promise. macOS is the only supported platform today.
+**gyeol** is a native UI toolkit for Rust on winit, wgpu, cosmic-text and taffy. It is a library: other
+projects depend on its public API, so every `pub` item is a promise. macOS and Windows are supported;
+the docs of `WindowOptions` say which options only work on macOS.
 
 ## Map
 
