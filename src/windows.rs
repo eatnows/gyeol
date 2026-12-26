@@ -39,6 +39,9 @@ pub(crate) fn word(mods: Modifiers) -> bool {
     mods.ctrl
 }
 
+/// Whether going right by words stops at the start of the next word instead of the end of this one: yes.
+pub(crate) const TO_NEXT_WORD: bool = true;
+
 /// Whether the arrow and Backspace keys go to the end of the line with `mods` held: never, Home and End do
 /// that and Ctrl goes by words.
 pub(crate) fn line(_mods: Modifiers) -> bool {
