@@ -35,14 +35,16 @@
 //! Shift+Enter, a note field does the opposite. A masked field is always a single line.
 use std::{
     cell::Cell,
+    ops::Range,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
 use crate::{
-    element::{Element, div, text},
+    element::{Element, div, rich_text, text},
     event::{Event, Ime, Key, Modifiers, NamedKey},
+    rich::{Decoration, Span},
     scene::{Color, Rect},
     shaper::{self, Shaper, TextStyle, VisualLine},
     shell::Cx,
@@ -56,6 +58,9 @@ const CARET_ROOM: f32 = 2.;
 const WRAP_SLACK: f32 = 0.5;
 /// How wide, as a share of the font size, a selected line break is drawn at the end of its line.
 const NEWLINE_WIDTH: f32 = 0.3;
+/// How far the background of a mark reaches past its text on the left and right.
+const MARK_PAD: f32 = 2.;
+const MARK_RADIUS: f32 = 6.;
 
 /// What a masked field draws for each character.
 const MASK: char = '•';
@@ -791,6 +796,37 @@ impl TextInput {
         shown
     }
 
+    /// Where `marks` are in the drawn text, in the same order: moved past the composition, or split
+    /// around it. Ranges [`InputStyle::mark`] ignores are left out.
+    fn shown_marks(&self, marks: &[Mark]) -> Vec<Mark> {
+        if self.masked {
+            return Vec::new();
+        }
+        let (at, by) = (self.caret, self.preedit.len());
+        let mut shown = Vec::new();
+        for mark in marks {
+            let (a, b) = (mark.range.start, mark.range.end.min(self.text.len()));
+            if a >= b || !self.text.is_char_boundary(a) || !self.text.is_char_boundary(b) {
+                continue;
+            }
+            let mut push = |range| {
+                shown.push(Mark {
+                    range,
+                    ..mark.clone()
+                })
+            };
+            if by == 0 || at >= b {
+                push(a..b);
+            } else if at <= a {
+                push(a + by..b + by);
+            } else {
+                push(a..at);
+                push(at + by..b + by);
+            }
+        }
+        shown
+    }
+
     fn caret_x(&self, shaper: &mut Shaper) -> f32 {
         shaper.caret_x(
             &self.shown(),
@@ -938,6 +974,32 @@ fn single_line(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// A range of the text drawn in its own colors.
+#[derive(Clone, Debug)]
+struct Mark {
+    range: Range<usize>,
+    color: Color,
+    background: Color,
+}
+
+/// `text` cut into runs at the ends of `marks`, each in the color of the last mark that covers it.
+fn marked_spans(text: &str, marks: &[Mark]) -> Vec<Span> {
+    let mut cuts = vec![0, text.len()];
+    cuts.extend(marks.iter().flat_map(|m| [m.range.start, m.range.end]));
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .map(|w| {
+            let mut span = Span::new(&text[w[0]..w[1]]);
+            span.color = marks
+                .iter()
+                .rfind(|m| m.range.contains(&w[0]))
+                .map(|m| m.color);
+            span
+        })
+        .collect()
+}
+
 /// How a [`text_input`] looks. Background, border and padding belong to the element you wrap it in.
 ///
 /// Build it with [`InputStyle::new`] and the builder methods; the struct is `#[non_exhaustive]` so that
@@ -957,6 +1019,7 @@ pub struct InputStyle {
     pub max_height: Option<f32>,
     /// A scroll thumb for a multiline field whose text is taller than [`InputStyle::max_height`].
     pub scrollbar: Option<Color>,
+    marks: Vec<Mark>,
 }
 
 impl InputStyle {
@@ -971,6 +1034,7 @@ impl InputStyle {
             blink: true,
             max_height: None,
             scrollbar: None,
+            marks: Vec::new(),
         }
     }
 
@@ -1023,6 +1087,46 @@ impl InputStyle {
     /// [`max_height`](Self::max_height).
     pub fn scrollbar(mut self, color: Color) -> Self {
         self.scrollbar = Some(color);
+        self
+    }
+
+    /// Draws the bytes `range` of [`TextInput::text`] in `color` on a rounded `background` (a search
+    /// match, a tag, a misspelled word), like a [`Span`] of a [`rich_text`]. Call it once per range. It
+    /// changes only how the text looks: the caret, the selection, editing and scrolling work as without
+    /// it. There is no weight or size to set, because they would change the width of the text and put
+    /// the caret and the line breaks in the wrong place.
+    ///
+    /// - **Composition.** The range counts bytes of the committed text, without the
+    ///   [`preedit`](TextInput::preedit). Text composed before the range or at its start moves the mark
+    ///   along, text composed at its end is not part of it, and text composed inside it is drawn
+    ///   unmarked between the two marked halves.
+    /// - **Order.** Mark backgrounds are at the back, then the selection or the composition underline,
+    ///   then the text, then the caret. Selected text keeps the mark's `color`.
+    /// - **Invalid ranges.** An end past the text is cut to it. A mark whose range is empty, reversed,
+    ///   past the text or not on `char` boundaries is ignored. Where marks overlap, the text has the
+    ///   color of the last one added, and the backgrounds are drawn over each other in the order added.
+    /// - **Masked fields** ignore marks.
+    /// - **Shape.** Each line of a wrapped range has its own background, as tall as a [`Span`]'s, 2 px
+    ///   wider than the text on both sides and with a corner radius of 6 px. The text does not
+    ///   move to make room, so at the very edge of the field those 2 px are clipped.
+    ///
+    /// The style does not follow edits: compute the ranges from the current text each time you build it.
+    ///
+    /// ```
+    /// use gyeol::{Color, InputStyle};
+    /// let (text, query) = ("the quick brown fox", "quick");
+    /// let blue = Color::hex(0x2563eb);
+    /// let mut style = InputStyle::new(14.);
+    /// for (at, found) in text.match_indices(query) {
+    ///     style = style.mark(at..at + found.len(), blue, blue.with_alpha(0.12));
+    /// }
+    /// ```
+    pub fn mark(mut self, range: Range<usize>, color: Color, background: Color) -> Self {
+        self.marks.push(Mark {
+            range,
+            color,
+            background,
+        });
         self
     }
 }
@@ -1091,6 +1195,27 @@ pub fn text_input<S: 'static>(
             .w(cx.shaper.width(&shown, font) + CARET_ROOM)
             .h(line_h)
     };
+    let marks = input.shown_marks(&style.marks);
+    // As tall as the background of a span, so those of wrapped lines do not touch.
+    let mark_h = (font.size * Decoration::default().background_height).min(line_h);
+    let wrap = input.wrap.get().filter(|_| multi);
+    for mark in &marks {
+        let spans = marked_spans(&shown, std::slice::from_ref(mark));
+        let marked = usize::from(mark.range.start > 0);
+        let runs = cx.shaper.span_runs(&spans, font, wrap);
+        for r in runs.iter().filter(|r| r.span == marked).map(|r| r.rect) {
+            content = content.child(
+                div()
+                    .absolute()
+                    .left(r.x - MARK_PAD)
+                    .top(r.y + (r.h - mark_h) / 2.)
+                    .w(r.w + 2. * MARK_PAD)
+                    .h(mark_h)
+                    .bg(mark.background)
+                    .rounded(MARK_RADIUS),
+            );
+        }
+    }
     if input.is_composing() {
         // The composition is underlined; nothing else is selected while it runs.
         let from = input.to_display(input.caret);
@@ -1133,10 +1258,13 @@ pub fn text_input<S: 'static>(
                 placeholder
             });
         }
-    } else if multi {
-        content = content.child(text(shown).wrap_text());
     } else {
-        content = content.child(text(shown));
+        let drawn = if marks.is_empty() {
+            text(shown)
+        } else {
+            rich_text(marked_spans(&shown, &marks))
+        };
+        content = content.child(if multi { drawn.wrap_text() } else { drawn });
     }
     if input.caret_on(style.blink) && (input.is_composing() || !input.has_selection()) {
         content = content.child(
@@ -2522,6 +2650,339 @@ mod tests {
             h.click((219., 31.));
             assert_eq!(input(&h).caret(), lines[0].end);
             assert_eq!(h.ime_cursor_area().unwrap().y, 20.);
+        }
+    }
+
+    mod marks {
+        use super::*;
+        use crate::scene::{Item, Quad};
+
+        const INK: Color = Color::hex(0x0000ff);
+        const CHIP: Color = Color::hex(0x00ff00);
+        const SELECTION: Color = Color::hex(0xff0000);
+        /// Where the field's text starts in the window.
+        const LEFT: f32 = 20.;
+
+        struct Field {
+            input: TextInput,
+            marks: Vec<Range<usize>>,
+            max: Option<f32>,
+        }
+
+        impl View for Field {
+            fn view(&self, cx: &mut Cx) -> Element<Field> {
+                let mut style = InputStyle::new(16.).blink(false).selection(SELECTION);
+                style.max_height = self.max;
+                for range in &self.marks {
+                    style = style.mark(range.clone(), INK, CHIP);
+                }
+                div().p(LEFT).child(div().w(200.).child(text_input(
+                    &self.input,
+                    &style,
+                    cx,
+                    |s: &mut Field| &mut s.input,
+                )))
+            }
+
+            fn event(&mut self, event: &Event, cx: &mut Cx) {
+                self.input.event(event, cx);
+            }
+        }
+
+        /// A focused field with the caret at the end of `text`, laid out until its width is known.
+        fn field(
+            text: &str,
+            multiline: bool,
+            marks: impl IntoIterator<Item = Range<usize>>,
+        ) -> TestHost<Field> {
+            let mut input = TextInput::new();
+            input.set_multiline(multiline);
+            input.set_text(text);
+            input.focus();
+            let state = Field {
+                input,
+                marks: marks.into_iter().collect(),
+                max: None,
+            };
+            let mut h = TestHost::new(state, (300., 300.));
+            h.frame();
+            h.frame();
+            h
+        }
+
+        fn compose(h: &mut TestHost<Field>, at: usize, s: &str) {
+            h.state_mut().input.move_to(at, false);
+            h.ime(Ime::Preedit {
+                text: s.into(),
+                cursor: None,
+            });
+            h.frame();
+        }
+
+        fn chips(h: &TestHost<Field>) -> Vec<Quad> {
+            let quads = h.scene().quads();
+            quads.filter(|q| q.background == CHIP).cloned().collect()
+        }
+
+        /// The top of the 22 px line each background is on, none of them reaching the next line.
+        fn chip_lines(h: &TestHost<Field>) -> Vec<f32> {
+            let chips = chips(h);
+            let lines = chips.iter().map(|q| {
+                let line = LEFT + ((q.bounds.y - LEFT) / 22.).floor() * 22.;
+                assert!(q.bounds.y > line && q.bounds.y + q.bounds.h < line + 22.);
+                line
+            });
+            lines.collect()
+        }
+
+        /// The pieces of the drawn text that have the mark's color.
+        fn inked(h: &TestHost<Field>) -> Vec<String> {
+            let texts = h.scene().texts();
+            texts
+                .flat_map(|t| &t.spans)
+                .filter(|s| s.color == Some(INK))
+                .map(|s| s.text.clone())
+                .collect()
+        }
+
+        fn drawn(h: &TestHost<Field>) -> String {
+            h.scene().texts().next().expect("text").content.clone()
+        }
+
+        /// Asserts that `chip` is behind the text between two offsets of the single line `line`. Layout
+        /// rounds to whole pixels, so it may be half a pixel off.
+        #[track_caller]
+        fn assert_behind(chip: &Quad, line: &str, range: Range<usize>) {
+            let mut shaper = Shaper::new();
+            let x0 = LEFT + shaper.caret_x(line, 16., range.start) - 2.;
+            let x1 = LEFT + shaper.caret_x(line, 16., range.end) + 2.;
+            let b = chip.bounds;
+            assert!(
+                (b.x - x0).abs() <= 0.51 && (b.x + b.w - x1).abs() <= 0.51,
+                "{b:?} is not {x0}..{x1}"
+            );
+        }
+
+        #[test]
+        fn a_mark_colors_its_text_and_draws_a_rounded_background_behind_it() {
+            let h = field("hi #태그 yo", false, Some(3..10));
+            assert_eq!(inked(&h), ["#태그"]);
+            assert_eq!(drawn(&h), "hi #태그 yo");
+            let chips = chips(&h);
+            assert_eq!(chips.len(), 1);
+            assert_behind(&chips[0], "hi #태그 yo", 3..10);
+            assert_eq!(chips[0].corner_radii, [6.; 4]);
+        }
+
+        #[test]
+        fn a_mark_that_wraps_has_a_background_on_each_line() {
+            let text = "가나다라마바사아자차카타파하거너더러머버서어저처";
+            let lines = Shaper::new().visual_lines(text, 16., Some(200. + WRAP_SLACK));
+            assert_eq!(lines.len(), 2);
+            let split = lines[1].start;
+            let h = field(text, true, Some(split - 6..split + 3));
+            let chips = chips(&h);
+            assert_eq!(chip_lines(&h), [20., 42.]);
+            assert_behind(&chips[0], &text[..split], split - 6..split);
+            assert_behind(&chips[1], &text[split..], 0..3);
+        }
+
+        #[test]
+        fn a_line_break_inside_a_mark_has_no_background_of_its_own() {
+            let h = field("ab\n\ncd", true, Some(0..6));
+            assert_eq!(chip_lines(&h), [20., 64.], "nothing on the blank line");
+            assert_behind(&chips(&h)[0], "ab", 0..2);
+        }
+
+        #[test]
+        fn a_mark_scrolls_sideways_with_the_text_and_is_clipped_to_the_field() {
+            let text = "the quick #blue jumps over the lazy dog";
+            let mut h = field(text, false, Some(10..15));
+            let before = chips(&h)[0].bounds.x;
+            h.key(Key::Named(NamedKey::End), None);
+            h.frame();
+            let id = h.state().input.scroll_id();
+            let offset = h.scroll_offset(id).0;
+            assert!(offset > 0.);
+            let chip = &chips(&h)[0];
+            assert!((chip.bounds.x - (before - offset)).abs() < 0.01);
+            let origin = h.scene().texts().next().unwrap().origin.0;
+            assert!((origin - (LEFT - offset)).abs() < 0.01, "with the text");
+            let clip = chip.clip.expect("clipped");
+            assert_eq!((clip.x, clip.w), (LEFT, 200.));
+        }
+
+        #[test]
+        fn a_mark_scrolls_up_and_down_with_the_text_and_is_clipped_to_the_field() {
+            let mut h = field("#a\n2\n3\n4", true, Some(0..2));
+            h.state_mut().max = Some(44.);
+            h.frame();
+            h.key(Key::Named(NamedKey::End), None);
+            h.frame();
+            let id = h.state().input.scroll_id();
+            assert_eq!(h.scroll_offset(id).1, 44.);
+            h.state_mut().input.move_to(3, false);
+            h.key(Key::Named(NamedKey::Home), None);
+            h.frame();
+            assert_eq!(h.scroll_offset(id).1, 22.);
+            assert_eq!(chip_lines(&h), [20. - 22.], "one line up, with the text");
+            let clip = chips(&h)[0].clip.expect("clipped");
+            assert_eq!((clip.y, clip.h), (20., 44.));
+        }
+
+        #[test]
+        fn a_composition_before_or_at_the_start_of_a_mark_moves_it() {
+            for at in [0, 3] {
+                let mut h = field("hi #태그", false, Some(3..10));
+                compose(&mut h, at, "하");
+                assert_eq!(inked(&h), ["#태그"], "composing at {at}");
+                assert_behind(&chips(&h)[0], &drawn(&h), 6..13);
+            }
+        }
+
+        #[test]
+        fn a_composition_at_the_end_of_a_mark_is_not_part_of_it() {
+            let mut h = field("hi #태그", false, Some(3..10));
+            compose(&mut h, 10, "가");
+            assert_eq!(drawn(&h), "hi #태그가");
+            assert_eq!(inked(&h), ["#태그"]);
+            assert_eq!(chips(&h).len(), 1);
+            assert_behind(&chips(&h)[0], "hi #태그가", 3..10);
+        }
+
+        #[test]
+        fn a_composition_inside_a_mark_is_unmarked_between_its_halves() {
+            let mut h = field("hi #태그", false, Some(3..10));
+            h.state_mut().input.move_to(7, false);
+            h.frame();
+            assert_eq!(chips(&h).len(), 1, "a caret alone does not split it");
+            compose(&mut h, 7, "하");
+            assert_eq!(drawn(&h), "hi #태하그");
+            assert_eq!(inked(&h), ["#태", "그"]);
+            let chips = chips(&h);
+            assert_eq!(chips.len(), 2);
+            assert_behind(&chips[0], "hi #태하그", 3..7);
+            assert_behind(&chips[1], "hi #태하그", 10..13);
+        }
+
+        #[test]
+        fn the_selection_is_drawn_over_the_mark_and_under_the_text() {
+            for multiline in [false, true] {
+                let mut h = field("hi #태그", multiline, Some(3..10));
+                h.state_mut().input.select_all();
+                h.frame();
+                let items = &h.scene().items;
+                let quad = |color| {
+                    let is = |i: &Item| matches!(i, Item::Quad(q) if q.background == color);
+                    items.iter().position(is).expect("drawn")
+                };
+                let text = items.iter().position(|i| matches!(i, Item::Text(_)));
+                assert!(quad(CHIP) < quad(SELECTION));
+                assert!(quad(SELECTION) < text.expect("drawn"));
+                assert_eq!(inked(&h), ["#태그"], "keeps its color");
+            }
+        }
+
+        #[test]
+        fn an_end_past_the_text_is_cut_and_other_invalid_marks_are_ignored() {
+            let h = field("a가b", false, Some(1..usize::MAX));
+            assert_eq!(inked(&h), ["가b"]);
+            let reversed = Range { start: 4, end: 1 };
+            let bad = [reversed, 1..1, 0..2, 2..5, 5..9, 9..12];
+            for multiline in [false, true] {
+                let h = field("a가b", multiline, bad.clone());
+                assert!(chips(&h).is_empty() && inked(&h).is_empty());
+                assert_eq!(drawn(&h), "a가b");
+            }
+            assert!(chips(&field("", false, Some(0..3))).is_empty());
+        }
+
+        #[test]
+        fn where_marks_overlap_the_last_one_colors_the_text() {
+            let mark = |range, color| Mark {
+                range,
+                color,
+                background: CHIP,
+            };
+            let spans = marked_spans("abcdef", &[mark(1..4, INK), mark(3..5, SELECTION)]);
+            let got: Vec<_> = spans.iter().map(|s| (s.text.as_str(), s.color)).collect();
+            assert_eq!(
+                got,
+                [
+                    ("a", None),
+                    ("bc", Some(INK)),
+                    ("d", Some(SELECTION)),
+                    ("e", Some(SELECTION)),
+                    ("f", None)
+                ]
+            );
+        }
+
+        #[test]
+        fn overlapping_backgrounds_are_drawn_in_the_order_added() {
+            for order in [[1..4, 3..5], [3..5, 1..4]] {
+                let h = field("abcdef", false, order.clone());
+                let chips = chips(&h);
+                assert_eq!(chips.len(), 2);
+                for (chip, range) in chips.iter().zip(order) {
+                    assert_behind(chip, "abcdef", range);
+                }
+            }
+        }
+
+        #[test]
+        fn a_mark_in_right_to_left_text_is_behind_its_letters() {
+            let text = "שלום";
+            let mut shaper = Shaper::new();
+            let whole = shaper.width(text, 16.);
+            // The first letter is the rightmost one.
+            let first = whole - shaper.caret_x(text, 16., 0);
+            for multiline in [false, true] {
+                let all = chips(&field(text, multiline, Some(0..8)));
+                assert_eq!(all.len(), 1);
+                let all = all[0].bounds;
+                assert!((all.w - (whole + 4.)).abs() <= 1.01, "{all:?}");
+                let rest = chips(&field(text, multiline, Some(2..8)));
+                assert_eq!(rest.len(), 1);
+                let rest = rest[0].bounds;
+                assert_eq!(rest.x, all.x);
+                assert!((all.w - rest.w - first).abs() <= 1.01, "{rest:?}");
+            }
+        }
+
+        #[test]
+        fn a_masked_field_ignores_marks() {
+            let mut h = field("secret", false, Some(0..3));
+            h.state_mut().input.set_masked(true);
+            h.frame();
+            assert!(chips(&h).is_empty() && inked(&h).is_empty());
+        }
+
+        #[test]
+        fn marks_change_nothing_but_the_colors() {
+            let text = "가나다 abc 라마바사아자차카타파하 xyz\n\nend";
+            let run = |marks: Vec<Range<usize>>| {
+                let mut h = field(text, true, marks);
+                h.click((90., 50.));
+                h.frame();
+                let caret = (h.state().input.caret(), h.ime_cursor_area());
+                let items = h.scene().items.iter();
+                let rest: Vec<String> = items
+                    .filter(|i| !matches!(i, Item::Quad(q) if q.background == CHIP))
+                    .map(|i| match i {
+                        Item::Text(t) => {
+                            let mut t = t.clone();
+                            t.spans.clear();
+                            format!("{t:?}")
+                        }
+                        other => format!("{other:?}"),
+                    })
+                    .collect();
+                (caret, rest)
+            };
+            assert_eq!(run(vec![]), run(vec![3..12, 20..30]));
+            let plain = field(text, true, None);
+            assert!(plain.scene().texts().all(|t| t.spans.is_empty()));
         }
     }
 }
