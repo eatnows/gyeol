@@ -46,7 +46,7 @@ use crate::{
     event::{Event, Ime, Key, Modifiers, NamedKey},
     rich::{Decoration, Span},
     scene::{Color, Rect},
-    shaper::{self, Shaper, TextStyle, VisualLine},
+    shaper::{self, Shaper, SpanRun, TextStyle, VisualLine},
     shell::Cx,
 };
 
@@ -1028,6 +1028,35 @@ fn marked_spans(text: &str, marks: &[Mark]) -> Vec<Span> {
         .collect()
 }
 
+/// Rectangles behind the bytes `range` of `spans` laid out as `runs`: neighbors on a line are one, so a
+/// mark that another one cuts into several spans keeps a single background.
+fn mark_rects(spans: &[Span], runs: &[SpanRun], range: &Range<usize>) -> Vec<Rect> {
+    let mut end = 0;
+    let inside: Vec<bool> = spans
+        .iter()
+        .map(|s| {
+            let start = end;
+            end += s.text.len();
+            range.contains(&start)
+        })
+        .collect();
+    runs.chunk_by(|a, b| a.rect.y == b.rect.y && inside[a.span] == inside[b.span])
+        .filter(|runs| inside[runs[0].span])
+        .map(|runs| {
+            let left = runs.iter().map(|r| r.rect.x).fold(f32::MAX, f32::min);
+            let right = runs
+                .iter()
+                .map(|r| r.rect.x + r.rect.w)
+                .fold(f32::MIN, f32::max);
+            Rect {
+                x: left,
+                w: right - left,
+                ..runs[0].rect
+            }
+        })
+        .collect()
+}
+
 /// How a [`text_input`] looks. Background, border and padding belong to the element you wrap it in.
 ///
 /// Build it with [`InputStyle::new`] and the builder methods; the struct is `#[non_exhaustive]` so that
@@ -1226,12 +1255,16 @@ pub fn text_input<S: 'static>(
     let marks = input.shown_marks(&style.marks);
     // As tall as the background of a span, so those of wrapped lines do not touch.
     let mark_h = (font.size * Decoration::default().background_height).min(line_h);
-    let wrap = input.wrap.get().filter(|_| multi);
+    let spans = marked_spans(&shown, &marks);
+    // All marks share one layout of the text, the one it is drawn with, however many there are.
+    let runs = if marks.is_empty() {
+        Vec::new()
+    } else {
+        let wrap = input.wrap.get().filter(|_| multi);
+        cx.shaper.span_runs(&spans, font, wrap)
+    };
     for mark in &marks {
-        let spans = marked_spans(&shown, std::slice::from_ref(mark));
-        let marked = usize::from(mark.range.start > 0);
-        let runs = cx.shaper.span_runs(&spans, font, wrap);
-        for r in runs.iter().filter(|r| r.span == marked).map(|r| r.rect) {
+        for r in mark_rects(&spans, &runs, &mark.range) {
             content = content.child(
                 div()
                     .absolute()
@@ -1290,7 +1323,7 @@ pub fn text_input<S: 'static>(
         let drawn = if marks.is_empty() {
             text(shown)
         } else {
-            rich_text(marked_spans(&shown, &marks))
+            rich_text(spans)
         };
         content = content.child(if multi { drawn.wrap_text() } else { drawn });
     }
@@ -2731,6 +2764,8 @@ mod tests {
             input: TextInput,
             marks: Vec<Range<usize>>,
             max: Option<f32>,
+            /// How many layouts the shaper held once the field was built.
+            layouts: Cell<usize>,
         }
 
         impl View for Field {
@@ -2740,12 +2775,9 @@ mod tests {
                 for range in &self.marks {
                     style = style.mark(range.clone(), INK, CHIP);
                 }
-                div().p(LEFT).child(div().w(200.).child(text_input(
-                    &self.input,
-                    &style,
-                    cx,
-                    |s: &mut Field| &mut s.input,
-                )))
+                let field = text_input(&self.input, &style, cx, |s: &mut Field| &mut s.input);
+                self.layouts.set(cx.shaper.layouts());
+                div().p(LEFT).child(div().w(200.).child(field))
             }
 
             fn event(&mut self, event: &Event, cx: &mut Cx) {
@@ -2767,6 +2799,7 @@ mod tests {
                 input,
                 marks: marks.into_iter().collect(),
                 max: None,
+                layouts: Cell::new(0),
             };
             let mut h = TestHost::new(state, (300., 300.));
             h.frame();
@@ -3011,6 +3044,21 @@ mod tests {
                 let rest = rest[0].bounds;
                 assert_eq!(rest.x, all.x);
                 assert!((all.w - rest.w - first).abs() <= 1.01, "{rest:?}");
+            }
+        }
+
+        #[test]
+        fn more_marks_do_not_lay_the_text_out_more_often() {
+            let text = "abc ".repeat(30);
+            for multiline in [false, true] {
+                let layouts = |marks: usize| {
+                    let marks = (0..marks).map(|i| i * 4..i * 4 + 3);
+                    let mut h = field(&text, multiline, marks);
+                    h.key(Key::Char("x".into()), Some("x"));
+                    h.frame();
+                    h.state().layouts.get()
+                };
+                assert_eq!(layouts(1), layouts(30));
             }
         }
 
