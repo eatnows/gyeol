@@ -1,6 +1,6 @@
 //! Phase 1: input. Two text fields with mouse selection, keyboard editing, clipboard and IME
 //! composition (try typing Korean), plus a live readout of mouse, scroll and modifier state.
-//! The fields are the library's `TextInput` / `text_input`.
+//! The fields are the library's `TextInput` / `text_input`; `InputStyle::mark` colors every "TODO".
 //!
 //!     cargo run --example textinput
 //!     cargo run --example textinput -- --demo      # pre-filled, with a selection and a composition
@@ -57,7 +57,7 @@ impl Demo {
     }
 
     #[cfg(feature = "snapshot")]
-    /// For snapshots: a steady caret, the name focused with "만든" selected, the note still empty.
+    /// For snapshots: a steady caret, the name focused with one word selected, the note still empty.
     fn selection_scene() -> Demo {
         let mut d = Demo::new(false);
         d.blink = false;
@@ -86,12 +86,15 @@ fn field(
     cx: &mut Cx,
     get: fn(&mut Demo) -> &mut TextInput,
 ) -> Element<Demo> {
-    let style = InputStyle::new(18.)
+    let mut style = InputStyle::new(18.)
         .color(INK)
         .blink(blink)
         .placeholder(placeholder)
         .selection(ACCENT.with_alpha(0.22))
         .caret(INK);
+    for (at, word) in input.text().match_indices("TODO") {
+        style = style.mark(at..at + word.len(), ACCENT, ACCENT.with_alpha(0.12));
+    }
     let (border, width) = if input.is_focused() {
         (ACCENT, 2.)
     } else {
@@ -181,9 +184,14 @@ impl View for Demo {
                 cx,
                 |s| &mut s.name,
             ))
-            .child(field("Note", &self.note, "Anything", self.blink, cx, |s| {
-                &mut s.note
-            }))
+            .child(field(
+                "Note",
+                &self.note,
+                "Anything (TODO is marked)",
+                self.blink,
+                cx,
+                |s| &mut s.note,
+            ))
             .child(
                 div()
                     .p(16.)
