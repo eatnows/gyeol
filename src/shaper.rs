@@ -478,6 +478,12 @@ impl Shaper {
         self.shaped.retain(|_, (_, last_used)| *last_used == frame);
     }
 
+    /// How many layouts are cached, for tests that count the shaping done.
+    #[cfg(test)]
+    pub(crate) fn layouts(&self) -> usize {
+        self.shaped.len()
+    }
+
     /// The shaped `text`, plus the font system (needed to rasterize its glyphs).
     pub(crate) fn buffer_and_fonts(
         &mut self,
