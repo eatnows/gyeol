@@ -1,0 +1,22 @@
+name: Windows
+# Lints and tests on Windows. Runs for releases only: by hand on main before the release PR is merged (that PR
+# changes nothing but the version and the changelog), and again on the tag before publish.yml publishes it.
+#   gh workflow run windows.yml --ref main
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets --all-features
+      - run: cargo test --lib --examples --all-features
