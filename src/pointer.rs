@@ -3,12 +3,12 @@
 //! The app sees one platform-independent API: [`PointerKind`] and [`PointerSample`], delivered through
 //! [`MouseEvent`](crate::MouseEvent) (`pointer`, `pressure`, `tilt`) and [`Cx::pointer_samples`](crate::Cx::pointer_samples)
 //! (every sample since the previous event, for smooth strokes). Each platform fills them in from its
-//! own event source; winit's events carry no pen data on desktop, so this is gyeol's own path.
+//! own event source; winit's events carry at most a pressure on desktop, so this is gyeol's own path.
 //!
 //! | Platform | Pen data |
 //! |---|---|
 //! | macOS | implemented (NSEvent tablet data via an event monitor) |
-//! | Windows | pen and touch act as a mouse; pressure and tilt are **not implemented** |
+//! | Windows | implemented (WinRT `PointerPoint`); a finger acts as a mouse |
 //! | Linux, others | **not implemented**: always [`PointerKind::Mouse`], pressure 1 while pressed |
 //!
 //! A platform that cannot supply a pen behaves exactly like before: a mouse.
@@ -143,6 +143,28 @@ impl PointerQueue {
 const CONTACT_LOST: Duration = Duration::from_secs(1);
 /// Where the pointer is while nothing touches the screen: far from every element.
 const NOWHERE: (f32, f32) = (-1e6, -1e6);
+
+/// The readings that go with each of `actions`, which one touch event caused, given the pen's own reading:
+/// what [`Cx::pointer_samples`](crate::Cx::pointer_samples) holds and what describes the event. The first
+/// action where the pen is brings the sample; the others only have it as their state, as on macOS, where a
+/// press also follows a movement.
+pub(crate) fn with_readings(
+    actions: Vec<TouchAction>,
+    sample: Option<PointerSample>,
+) -> Vec<(TouchAction, Vec<PointerSample>, Option<PointerSample>)> {
+    let mut fresh = sample;
+    actions
+        .into_iter()
+        .map(|action| {
+            let (TouchAction::Move(pos) | TouchAction::Press(pos) | TouchAction::Release(pos)) =
+                action;
+            // Not for what happens elsewhere: letting go of an older contact, or leaving the window.
+            let current = sample.filter(|s| s.pos == pos);
+            let samples = current.and_then(|_| fresh.take()).into_iter().collect();
+            (action, samples, current)
+        })
+        .collect()
+}
 
 /// Turns the touch events of fingers and pens into those of a mouse with one button. The first contact is
 /// the pointer until it ends; further fingers are ignored, also after the first one was lifted.
@@ -287,6 +309,38 @@ mod tests {
             touch(&mut t, &[(2, Ended), (1, Moved)]),
             [Move(AT), Release(AT), Move(NOWHERE)],
             "the old one is not a hovering pen if it was there after all"
+        );
+    }
+
+    #[test]
+    fn a_pen_reading_goes_with_what_happens_at_the_pen_and_is_delivered_once() {
+        use {TouchAction::*, TouchPhase::*};
+        let sample = PointerSample::pen(AT, 0.5);
+        let mut t = TouchPointer::default();
+        assert_eq!(
+            with_readings(touch(&mut t, &[(1, Started)]), Some(sample)),
+            [
+                (Move(AT), vec![sample], Some(sample)),
+                (Press(AT), vec![], Some(sample))
+            ]
+        );
+        assert_eq!(
+            with_readings(touch(&mut t, &[(1, Ended)]), Some(sample)),
+            [
+                (Move(AT), vec![sample], Some(sample)),
+                (Release(AT), vec![], Some(sample)),
+                (Move(NOWHERE), vec![], None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_finger_has_no_readings() {
+        use {TouchAction::*, TouchPhase::*};
+        let actions = touch(&mut TouchPointer::default(), &[(1, Started)]);
+        assert_eq!(
+            with_readings(actions, None),
+            [(Move(AT), vec![], None), (Press(AT), vec![], None)]
         );
     }
 
