@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.9.0](https://github.com/eatnows/gyeol/compare/v0.8.2...v0.9.0) (2026-12-26)
+
+
+### Features
+
+* color ranges of a text input's text ([bb36927](https://github.com/eatnows/gyeol/commit/bb369274e38e4382ef3bf9ebaa2d8482f7f23b7b))
+
+
+### Bug Fixes
+
+* stop Ctrl+Right at the next word on Windows ([65e55a6](https://github.com/eatnows/gyeol/commit/65e55a6847042e79efcd356466ec493e1cde39d8))
+
+
+### Performance Improvements
+
+* lay a text input out once however many marks it has ([1a5f36b](https://github.com/eatnows/gyeol/commit/1a5f36b8e8fe9b7df32595cd74d25cd14cc6d847))
+
 ## [0.8.2](https://github.com/eatnows/gyeol/compare/v0.8.1...v0.8.2) (2026-12-23)
 
 
