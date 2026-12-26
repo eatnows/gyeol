@@ -391,13 +391,14 @@ impl TextInput {
         self.replace(from, self.caret, "");
     }
 
-    /// Delete: the selection, else the character (or word) after the caret.
+    /// Delete: the selection, else the character after the caret (or as far as [`TextInput::move_right`] goes
+    /// by word).
     pub fn delete(&mut self, word: bool) {
         if self.delete_selection() || self.caret >= self.text.len() {
             return;
         }
         let to = if word {
-            self.word_end(self.caret)
+            self.word_right(self.caret)
         } else {
             self.next(self.caret)
         };
@@ -447,10 +448,11 @@ impl TextInput {
         self.move_to(to, extend);
     }
 
-    /// Right arrow. Without `extend`, a selection collapses to its end first.
+    /// Right arrow. Without `extend`, a selection collapses to its end first. By `word` it goes to the end of
+    /// the word; on Windows to the start of the next one, or to the end of the line.
     pub fn move_right(&mut self, word: bool, extend: bool) {
         let to = if word {
-            self.word_end(self.caret)
+            self.word_right(self.caret)
         } else if self.has_selection() && !extend {
             self.selection().1
         } else {
@@ -570,6 +572,32 @@ impl TextInput {
         }
         while i > 0 && is_word(self.text[..i].chars().next_back().unwrap()) {
             i = self.prev(i);
+        }
+        i
+    }
+
+    /// Where going right by words from `from` ends, as text fields of this system do it.
+    fn word_right(&self, from: usize) -> usize {
+        if crate::os::TO_NEXT_WORD {
+            self.next_word(from)
+        } else {
+            self.word_end(from)
+        }
+    }
+
+    /// The start of the word after the one at `from`. The end of a line is a stop of its own, so that
+    /// deleting the last word of a line does not join it with the next.
+    fn next_word(&self, from: usize) -> usize {
+        let at = |i: usize| self.text[i..].chars().next();
+        if at(from) == Some('\n') {
+            return self.next(from);
+        }
+        let mut i = from;
+        while at(i).is_some_and(is_word) {
+            i = self.next(i);
+        }
+        while at(i).is_some_and(|c| !is_word(c) && c != '\n') {
+            i = self.next(i);
         }
         i
     }
@@ -1503,19 +1531,25 @@ mod tests {
 
     #[test]
     fn word_and_line_movement() {
+        // Where going right from "bar" stops, and what is left when "foo" is deleted from its start.
+        let (right, rest) = if crate::os::TO_NEXT_WORD {
+            ("foo bar  ", "bar  ")
+        } else {
+            ("foo bar", " bar  ")
+        };
         let mut t = TextInput::with_text("foo bar  baz");
         t.move_left(true, false);
         assert_eq!(t.caret(), "foo bar  ".len());
         t.move_left(true, false);
         assert_eq!(t.caret(), "foo ".len());
         t.move_right(true, false);
-        assert_eq!(t.caret(), "foo bar".len());
+        assert_eq!(t.caret(), right.len());
         t.move_home(true);
-        assert_eq!(t.selection(), (0, "foo bar".len()));
+        assert_eq!(t.selection(), (0, right.len()));
         t.move_right(false, false);
         assert_eq!(
             t.caret(),
-            "foo bar".len(),
+            right.len(),
             "a plain arrow collapses the selection to its end"
         );
         t.move_end(false);
@@ -1525,9 +1559,33 @@ mod tests {
         t.delete(true);
         assert_eq!(
             t.text(),
-            " bar  ",
-            "delete-word removes the word, not the spaces after it"
+            rest,
+            "delete-word removes as far as the caret would go"
         );
+    }
+
+    #[test]
+    fn the_next_word_starts_after_the_spaces_and_a_line_end_is_a_stop() {
+        let mut t = TextInput::new();
+        t.set_multiline(true);
+        t.set_text("한글, two  \n three");
+        let mut stops = vec![0];
+        while *stops.last().unwrap() < t.text().len() {
+            stops.push(t.next_word(*stops.last().unwrap()));
+        }
+        let stops: Vec<&str> = stops.iter().map(|i| &t.text()[*i..]).collect();
+        assert_eq!(
+            stops,
+            [
+                "한글, two  \n three",
+                "two  \n three",
+                "\n three",
+                " three",
+                "three",
+                ""
+            ]
+        );
+        assert_eq!(t.next_word(t.text().len()), t.text().len());
     }
 
     #[test]
@@ -1759,6 +1817,12 @@ mod tests {
         h.key(Key::Named(NamedKey::Backspace), None);
         assert_eq!(h.state().name.text(), "one three");
         assert_eq!(h.state().name.caret(), 4);
+        h.key(Key::Named(NamedKey::ArrowLeft), None);
+        h.key(Key::Named(NamedKey::ArrowRight), None);
+        assert_eq!(h.state().name.caret(), 4, "the start of the next word");
+        h.key(Key::Named(NamedKey::ArrowLeft), None);
+        h.key(Key::Named(NamedKey::Delete), None);
+        assert_eq!(h.state().name.text(), "three");
     }
 
     #[test]
