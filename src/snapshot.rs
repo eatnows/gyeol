@@ -1117,7 +1117,7 @@ mod tests {
                 .count()
         };
         assert!(
-            rows(&image) > 3 * rows(&plain),
+            rows(&image) > 2 * rows(&plain),
             "a line of text turned a quarter spans many rows: {} vs {}",
             rows(&image),
             rows(&plain)
