@@ -344,7 +344,7 @@ impl<S: View> TestHost<S> {
     }
 
     /// Draws the latest scene with `renderer`, using this host's fonts so text looks as it was measured.
-    pub(crate) fn render(&mut self, renderer: &mut crate::Renderer) -> Vec<u8> {
+    pub(crate) fn render(&mut self, renderer: &mut crate::renderer::Renderer) -> Vec<u8> {
         self.shaper.begin_frame();
         let pixels = renderer.render_to_image(&self.scene, &mut self.shaper);
         self.shaper.end_frame();

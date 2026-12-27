@@ -1,6 +1,6 @@
 //! **gyeol**: a native UI toolkit for Rust, written from scratch on winit, wgpu and cosmic-text.
 //!
-//! Early days: a renderer-agnostic [`Scene`], a wgpu [`Renderer`], a [`Shaper`] for measuring text,
+//! Early days: a renderer-agnostic [`Scene`], a wgpu renderer, a [`Shaper`] for measuring text,
 //! input [`Event`]s (including input-method composition for Korean and friends), and a [`shell`]
 //! that opens a window and runs an [`App`].
 
@@ -17,7 +17,7 @@ pub mod input;
 mod layout;
 pub mod list;
 pub mod pointer;
-pub mod renderer;
+mod renderer;
 pub mod rich;
 pub mod scene;
 pub mod shaper;
@@ -64,7 +64,6 @@ pub use image::{Checkerboard, ImageBuffer, ImageDraw, ImageFilter, ImageView, Pi
 pub use input::{EnterKey, InputChange, InputStyle, TextInput, cycle_focus, text_input};
 pub use list::{list_rows, uniform_list};
 pub use pointer::{PointerKind, PointerSample};
-pub use renderer::{Acquired, Renderer};
 pub use rich::{Decoration, Span};
 pub use scene::{
     BackdropBlur, Capped, Color, Gradient, GradientKind, GradientStop, MAX_GRADIENT_LAYERS,

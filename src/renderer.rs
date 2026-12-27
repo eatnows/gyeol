@@ -312,7 +312,7 @@ struct Batch {
 }
 
 /// The result of [`Renderer::acquire`].
-pub enum Acquired {
+pub(crate) enum Acquired {
     Ready(wgpu::SurfaceTexture),
     /// The window cannot show anything now (occluded, minimized, locked screen); skip drawing until it
     /// is visible again, which the window system announces.
@@ -321,7 +321,7 @@ pub enum Acquired {
     Retry,
 }
 
-pub struct Renderer {
+pub(crate) struct Renderer {
     /// `None` for a renderer that only draws offscreen ([`Renderer::offscreen`]).
     surface: Option<wgpu::Surface<'static>>,
     device: wgpu::Device,
@@ -561,12 +561,6 @@ impl Renderer {
             self.scale_factor,
             (self.config.width, self.config.height),
         )
-    }
-
-    pub fn render(&mut self, scene: &Scene, shaper: &mut Shaper) {
-        if let Acquired::Ready(frame) = self.acquire() {
-            self.render_acquired(frame, scene, shaper);
-        }
     }
 
     /// Takes the next window frame to draw into. Do this before building the scene: when the window
