@@ -451,19 +451,18 @@ fn cursor_at<S>(laid: &Laid<S>, pos: (f32, f32), shaper: &mut crate::shaper::Sha
     }
 }
 
-impl From<Cursor> for winit::window::CursorIcon {
-    fn from(c: Cursor) -> Self {
-        match c {
-            Cursor::Default => winit::window::CursorIcon::Default,
-            Cursor::Pointer => winit::window::CursorIcon::Pointer,
-            Cursor::Text => winit::window::CursorIcon::Text,
-            Cursor::ResizeHorizontal => winit::window::CursorIcon::ColResize,
-            Cursor::ResizeVertical => winit::window::CursorIcon::RowResize,
-            Cursor::Grab => winit::window::CursorIcon::Grab,
-            Cursor::Grabbing => winit::window::CursorIcon::Grabbing,
-            Cursor::NotAllowed => winit::window::CursorIcon::NotAllowed,
-            // Hidden through the window's cursor visibility, not an icon; this is only what stays under it.
-            Cursor::None => winit::window::CursorIcon::Default,
-        }
+/// The window cursor that shows `c`.
+pub(crate) fn cursor_icon(c: Cursor) -> winit::window::CursorIcon {
+    match c {
+        Cursor::Default => winit::window::CursorIcon::Default,
+        Cursor::Pointer => winit::window::CursorIcon::Pointer,
+        Cursor::Text => winit::window::CursorIcon::Text,
+        Cursor::ResizeHorizontal => winit::window::CursorIcon::ColResize,
+        Cursor::ResizeVertical => winit::window::CursorIcon::RowResize,
+        Cursor::Grab => winit::window::CursorIcon::Grab,
+        Cursor::Grabbing => winit::window::CursorIcon::Grabbing,
+        Cursor::NotAllowed => winit::window::CursorIcon::NotAllowed,
+        // Hidden through the window's cursor visibility, not an icon; this is only what stays under it.
+        Cursor::None => winit::window::CursorIcon::Default,
     }
 }

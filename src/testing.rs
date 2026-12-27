@@ -1587,18 +1587,13 @@ mod tests {
             host.mouse_move((x, 25.));
             assert_eq!(host.cursor(), cursor);
         }
+        use crate::view::cursor_icon;
         use winit::window::CursorIcon;
-        assert_eq!(
-            CursorIcon::from(Cursor::ResizeHorizontal),
-            CursorIcon::ColResize
-        );
-        assert_eq!(
-            CursorIcon::from(Cursor::ResizeVertical),
-            CursorIcon::RowResize
-        );
-        assert_eq!(CursorIcon::from(Cursor::Grab), CursorIcon::Grab);
-        assert_eq!(CursorIcon::from(Cursor::Grabbing), CursorIcon::Grabbing);
-        assert_eq!(CursorIcon::from(Cursor::NotAllowed), CursorIcon::NotAllowed);
+        assert_eq!(cursor_icon(Cursor::ResizeHorizontal), CursorIcon::ColResize);
+        assert_eq!(cursor_icon(Cursor::ResizeVertical), CursorIcon::RowResize);
+        assert_eq!(cursor_icon(Cursor::Grab), CursorIcon::Grab);
+        assert_eq!(cursor_icon(Cursor::Grabbing), CursorIcon::Grabbing);
+        assert_eq!(cursor_icon(Cursor::NotAllowed), CursorIcon::NotAllowed);
     }
 
     /// Four 100x100 cells in a row: hidden, hidden with a plain child, hidden with a pointer child, plain.
@@ -1766,7 +1761,7 @@ mod tests {
     #[test]
     fn cursor_none_maps_to_a_window_cursor_icon_that_stays_under_the_hidden_pointer() {
         assert_eq!(
-            winit::window::CursorIcon::from(Cursor::None),
+            crate::view::cursor_icon(Cursor::None),
             winit::window::CursorIcon::Default
         );
     }
