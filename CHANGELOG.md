@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.11.0](https://github.com/eatnows/gyeol/compare/v0.10.0...v0.11.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **shell:** `Platform` is gone from the public API. Apps reach the window system through the methods of `Cx`, as before; tests observe it through `testing::TestHost`.
+* **renderer:** `Renderer`, `Acquired` and the `renderer` module are gone from the public API. To draw without a window, use `snapshot::scene` or `snapshot::view`. They draw over a checkerboard by default; pass `Background::Transparent` to `scene_with` or `view_with` to keep the alpha channel, which is straight, not premultiplied. Each call sets up the GPU anew. Windows are opened with `run` or `run_view`; drawing into a winit window of your own is no longer possible.
+* **view:** `Cursor` no longer converts into `winit::window::CursorIcon`. Match on `Cursor` where a winit cursor is needed.
+
+### Features
+
+* **renderer:** hide Renderer and Acquired ([2952685](https://github.com/eatnows/gyeol/commit/29526855fc6608412eef7d9f02da64a62e69bedf))
+* **shell:** hide the Platform trait ([1c99593](https://github.com/eatnows/gyeol/commit/1c9959364c82635e25f7a1fc46d399b493ee38a6))
+* **view:** stop converting Cursor into winit's CursorIcon ([7a825f8](https://github.com/eatnows/gyeol/commit/7a825f80e2424702cf0e1fb1266b21b17ae24842))
+
+
+### Bug Fixes
+
+* **text:** ignore the metrics of fonts whose em is zero ([6694a70](https://github.com/eatnows/gyeol/commit/6694a70ee9a6ac32d8faa351cf79a0bffc266533))
+* **text:** keep the baseline the same whatever the script ([c17880f](https://github.com/eatnows/gyeol/commit/c17880fe789f7b2d1b4f7de44e39073a08c20972))
+* **text:** take the baseline from symbol fonts too ([67fa19a](https://github.com/eatnows/gyeol/commit/67fa19aa7fd6e5e4416dab5bd1951470e8415451))
+
 ## [0.10.0](https://github.com/eatnows/gyeol/compare/v0.9.0...v0.10.0) (2026-12-26)
 
 
