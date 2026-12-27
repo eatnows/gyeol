@@ -1,5 +1,7 @@
 # gyeol
 
+[![crates.io](https://img.shields.io/crates/v/gyeol)](https://crates.io/crates/gyeol) [![docs.rs](https://img.shields.io/docsrs/gyeol)](https://docs.rs/gyeol) [![CI](https://img.shields.io/github/actions/workflow/status/eatnows/gyeol/ci.yml?branch=main&label=CI)](https://github.com/eatnows/gyeol/actions/workflows/ci.yml) [![License](https://img.shields.io/crates/l/gyeol)](https://github.com/eatnows/gyeol/blob/main/LICENSE-APACHE)
+
 gyeol is an early-stage native UI toolkit for Rust. It combines a declarative view API with
 [winit](https://github.com/rust-windowing/winit), [wgpu](https://wgpu.rs),
 [cosmic-text](https://github.com/pop-os/cosmic-text), and [taffy](https://github.com/DioxusLabs/taffy).
