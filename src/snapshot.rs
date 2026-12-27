@@ -14,8 +14,8 @@
 //! (title bar, traffic lights, window shadow). A window that relies on vibrancy shows its translucent
 //! parts over the chosen [`Background`] instead.
 use crate::{
-    Renderer,
     error::Result,
+    renderer::Renderer,
     scene::{Color, Scene},
     shaper::Shaper,
     testing::TestHost,

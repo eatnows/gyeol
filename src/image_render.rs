@@ -283,8 +283,9 @@ impl ImageRenderer {
 #[cfg(test)]
 mod tests {
     use crate::{
-        Renderer, Shaper,
+        Shaper,
         image::{ImageBuffer, ImageDraw, ImageFilter, PixelRect},
+        renderer::Renderer,
         scene::{Rect, Scene},
     };
 
