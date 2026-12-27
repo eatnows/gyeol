@@ -1125,6 +1125,36 @@ mod tests {
     }
 
     #[test]
+    fn a_korean_letter_is_drawn_at_the_same_height_alone_and_next_to_latin() {
+        use crate::{Text, TextStyle};
+
+        for size in [13., 16., 22.] {
+            // The rows with ink in the columns of the first letter.
+            let rows = |content: &str| {
+                let mut scene = Scene::default();
+                scene.push_text(Text::new(
+                    (4., 4.),
+                    content,
+                    TextStyle::new(size),
+                    Color::hex(0),
+                ));
+                let image = render(&scene, (100., 40.), 2., solid(0xffffff))?;
+                let columns = 0..(8. + size * 1.5) as u32;
+                Some(
+                    (0..80)
+                        .filter(|&y| columns.clone().any(|x| image.pixel(x, y)[0] < 128))
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let (Some(alone), Some(mixed)) = (rows("한"), rows("한    H")) else {
+                return;
+            };
+            assert!(!alone.is_empty());
+            assert_eq!(alone, mixed, "at {size}");
+        }
+    }
+
+    #[test]
     fn an_image_is_zoomed_with_hard_pixels_and_clipped_to_its_rectangle() {
         let buffer = crate::ImageBuffer::from_rgba(
             2,
