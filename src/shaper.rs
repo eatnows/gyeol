@@ -5,7 +5,8 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style as FontStyle, Weight, Wrap, fontdb,
+    Attrs, Buffer, Family, FontSystem, LayoutRun, Metrics, Shaping, Style as FontStyle, Weight,
+    Wrap, fontdb,
 };
 
 use crate::{rich::Span, scene::Rect};
@@ -105,6 +106,42 @@ fn attrs((family, weight, italic): &FontKey) -> Attrs<'_> {
         attrs = attrs.style(FontStyle::Italic);
     }
     attrs
+}
+
+/// The ascent and descent, in em, of the font that Latin text in `font` is drawn with.
+///
+/// Shaping a letter, instead of looking the font up, leaves the choice to cosmic-text: it also settles
+/// missing families and weights, and Latin text sits where its own font puts it.
+fn primary_extent(fonts: &mut FontSystem, font: &FontKey) -> Option<(f32, f32)> {
+    let mut buffer = Buffer::new(fonts, Metrics::new(16., 16.));
+    buffer.set_text("x", &attrs(font), Shaping::Advanced, None);
+    buffer.shape_until_scroll(fonts, false);
+    let glyph = buffer.layout_runs().next()?.glyphs.first()?.clone();
+    let font = fonts.get_font(glyph.font_id, glyph.font_weight)?;
+    let metrics = font.metrics();
+    let em = f32::from(metrics.units_per_em);
+    Some((metrics.ascent / em, -metrics.descent / em))
+}
+
+/// Laid-out text whose lines all have their baseline at the same height.
+pub(crate) struct ShapedText {
+    buffer: Buffer,
+    /// Distance from the top of a line to its baseline; cosmic-text's own when `None`.
+    baseline: Option<f32>,
+}
+
+impl ShapedText {
+    /// The lines of the text. cosmic-text centers each line by the fonts its glyphs came from, which
+    /// puts Korean in a fallback font higher than Latin next to it; here `line_y` depends on the
+    /// style alone.
+    pub(crate) fn layout_runs(&self) -> impl Iterator<Item = LayoutRun<'_>> {
+        self.buffer.layout_runs().map(|mut run| {
+            if let Some(baseline) = self.baseline {
+                run.line_y = run.line_top + baseline;
+            }
+            run
+        })
+    }
 }
 
 /// One laid-out line of text, as a caret sees it: a wrapped paragraph has several, and an empty paragraph
@@ -291,7 +328,9 @@ impl DerefMut for Fonts {
 /// changed system locale, are seen only after the app is restarted.
 pub struct Shaper {
     fonts: Fonts,
-    shaped: HashMap<ShapedKey, (Buffer, u64)>,
+    shaped: HashMap<ShapedKey, (ShapedText, u64)>,
+    /// The [`primary_extent`] of each font used so far, whatever the text and its size.
+    extents: HashMap<FontKey, Option<(f32, f32)>>,
     frame: u64,
 }
 
@@ -306,6 +345,7 @@ impl Shaper {
         Shaper {
             fonts: Fonts::take(&SPARES),
             shaped: HashMap::new(),
+            extents: HashMap::new(),
             frame: 0,
         }
     }
@@ -489,7 +529,7 @@ impl Shaper {
         &mut self,
         text: &str,
         style: TextStyle,
-    ) -> (&Buffer, &mut FontSystem) {
+    ) -> (&ShapedText, &mut FontSystem) {
         self.buffer_and_fonts_wrapped(text, &[], style, None)
     }
 
@@ -501,7 +541,7 @@ impl Shaper {
         spans: &[Span],
         style: TextStyle,
         wrap: Option<f32>,
-    ) -> (&Buffer, &mut FontSystem) {
+    ) -> (&ShapedText, &mut FontSystem) {
         let frame = self.frame;
         let fonts: Vec<FontKey> = spans.iter().map(|s| span_font(s, style)).collect();
         let entry = self
@@ -518,8 +558,8 @@ impl Shaper {
             ))
             .or_insert_with(|| {
                 let size = style.size;
-                let mut buffer =
-                    Buffer::new(&mut self.fonts, Metrics::new(size, Self::line_height(size)));
+                let line_height = Self::line_height(size);
+                let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
                 buffer.set_wrap(if wrap.is_some() {
                     Wrap::WordOrGlyph
                 } else {
@@ -543,7 +583,16 @@ impl Shaper {
                     );
                 }
                 buffer.shape_until_scroll(&mut self.fonts, false);
-                (buffer, frame)
+                let extent = *self
+                    .extents
+                    .entry(base_font)
+                    .or_insert_with_key(|font| primary_extent(&mut self.fonts, font));
+                // The font's ascent and descent, centered in the line.
+                let baseline = extent.map(|(ascent, descent)| {
+                    let (ascent, descent) = (size * ascent, size * descent);
+                    (line_height - (ascent + descent)) / 2. + ascent
+                });
+                (ShapedText { buffer, baseline }, frame)
             });
         entry.1 = frame;
         (&entry.0, &mut self.fonts)
@@ -813,6 +862,150 @@ mod tests {
         ];
         let runs = shaper.span_runs(&mono, 16., None);
         assert!((runs[0].rect.w - runs[1].rect.w).abs() < 0.01);
+    }
+
+    // ---- baselines ----
+
+    /// The baseline of every line, as the glyphs are drawn, from the top of its own line.
+    fn drawn_baselines(
+        shaper: &mut Shaper,
+        text: &str,
+        spans: &[Span],
+        style: TextStyle,
+        wrap: Option<f32>,
+    ) -> Vec<f32> {
+        let (buffer, _) = shaper.buffer_and_fonts_wrapped(text, spans, style, wrap);
+        buffer
+            .layout_runs()
+            .map(|run| run.line_y - run.line_top)
+            .collect()
+    }
+
+    fn styles() -> Vec<TextStyle> {
+        let mut styles = Vec::new();
+        for size in [11., 13., 16., 34.] {
+            let plain = TextStyle::new(size);
+            styles.extend([
+                plain,
+                plain.weight(600),
+                plain.bold().italic(),
+                plain.family(crate::os::MONOSPACE),
+                plain.family(crate::os::MONOSPACE).weight(600),
+                plain.family("No Such Family"),
+            ]);
+        }
+        styles
+    }
+
+    #[test]
+    fn the_baseline_does_not_depend_on_the_script_of_the_text() {
+        let mut shaper = Shaper::new();
+        for style in styles() {
+            let latin = drawn_baselines(&mut shaper, "Hello", &[], style, None);
+            assert_eq!(latin.len(), 1);
+            for text in ["한글", "Hello 한글", "漢字", "かな", "عربى", "😀", " "] {
+                assert_eq!(
+                    drawn_baselines(&mut shaper, text, &[], style, None),
+                    latin,
+                    "{text:?} in {style:?}"
+                );
+                let runs = shaper.span_runs(&[Span::new(text)], style, None);
+                assert!(!runs.is_empty());
+                assert!(
+                    runs.iter().all(|r| r.baseline == latin[0]),
+                    "underlines of {text:?} in {style:?}: {runs:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn latin_text_keeps_the_baseline_its_own_font_gives_it() {
+        let mut shaper = Shaper::new();
+        for style in styles() {
+            let (buffer, _) = shaper.buffer_and_fonts("Hello", style);
+            let own = buffer.buffer.layout_runs().next().unwrap().line_y;
+            let drawn = buffer.layout_runs().next().unwrap().line_y;
+            assert_eq!(drawn, own, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn every_line_of_a_paragraph_has_the_same_baseline_and_height() {
+        let mut shaper = Shaper::new();
+        let text = "Hello world\n가나다라마바사아자차카타파하\n\n한글 mixed 😀 text";
+        for style in styles() {
+            let height = Shaper::line_height(style.size);
+            let wrap = Some(style.size * 5.);
+            let (buffer, _) = shaper.buffer_and_fonts_wrapped(text, &[], style, wrap);
+            let runs: Vec<_> = buffer.layout_runs().collect();
+            assert!(runs.len() > 4);
+            let first = runs[0].line_y;
+            for (i, run) in runs.iter().enumerate() {
+                assert_eq!((run.line_top, run.line_height), (i as f32 * height, height));
+                assert!(
+                    (run.line_y - run.line_top - first).abs() < 0.001,
+                    "line {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn spans_in_other_fonts_sit_on_the_elements_baseline() {
+        let mut shaper = Shaper::new();
+        for style in styles() {
+            let latin = drawn_baselines(&mut shaper, "Hello", &[], style, None)[0];
+            let spans = [
+                Span::new("한글").bold(),
+                Span::new("code").family(crate::os::MONOSPACE),
+                Span::new("기울임").italic().underline(),
+                Span::new("missing").family("No Such Family").strike(),
+            ];
+            // Together on one line, and each on a line of its own.
+            let mut lines = vec![spans.to_vec()];
+            lines.extend(spans.iter().map(|s| vec![s.clone()]));
+            for spans in lines {
+                let text = crate::rich::concat(&spans);
+                assert_eq!(
+                    drawn_baselines(&mut shaper, &text, &spans, style, None),
+                    [latin]
+                );
+                let runs = shaper.span_runs(&spans, style, None);
+                assert!(runs.iter().all(|r| r.baseline == latin), "{runs:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_caret_and_its_line_do_not_depend_on_the_script_of_the_text() {
+        let mut shaper = Shaper::new();
+        for style in styles() {
+            let mut line = |text: &str| {
+                let lines = shaper.visual_lines(text, style, None);
+                let (_, top, height) = caret_point(&lines, text.len(), false);
+                (top, height)
+            };
+            let expected = (0., Shaper::line_height(style.size));
+            for text in ["", "Hello", "한글", "Hello 한글"] {
+                assert_eq!(line(text), expected, "{text:?} in {style:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_primary_font_is_looked_up_once_per_font_not_per_text_or_size() {
+        let mut shaper = Shaper::new();
+        for size in [12., 13., 14.] {
+            for text in ["Hello", "한글", "mixed 한글"] {
+                shaper.width(text, size);
+                shaper.width(text, TextStyle::new(size).bold());
+            }
+            shaper.begin_frame();
+            shaper.end_frame();
+        }
+        assert_eq!(shaper.layouts(), 0, "the texts are forgotten");
+        assert_eq!(shaper.extents.len(), 2, "regular and bold");
     }
 
     // ---- lines ----
