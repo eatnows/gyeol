@@ -1155,6 +1155,36 @@ mod tests {
     }
 
     #[test]
+    fn korean_and_chinese_letters_stay_inside_their_line() {
+        use crate::{Text, TextStyle, shaper::Shaper};
+
+        for family in [None, Some(crate::os::MONOSPACE)] {
+            for size in [11., 13., 16., 22., 34.] {
+                for content in ["한글뷁", "漢字鬱"] {
+                    let mut style = TextStyle::new(size);
+                    style.family = family;
+                    let mut scene = Scene::default();
+                    scene.push_text(Text::new((4., 10.), content, style, Color::hex(0)));
+                    let Some(image) = render(&scene, (160., 80.), 2., solid(0xffffff)) else {
+                        return;
+                    };
+                    let ink: Vec<u32> = (0..160)
+                        .filter(|&y| (0..320).any(|x| image.pixel(x, y)[0] < 250))
+                        .collect();
+                    let line = 20..20 + 2 * Shaper::line_height(size) as u32;
+                    assert!(!ink.is_empty());
+                    assert!(
+                        ink.iter().all(|y| line.contains(y)),
+                        "{content} at {size} in {family:?}: ink {:?}..={:?}, line {line:?}",
+                        ink.first(),
+                        ink.last()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_image_is_zoomed_with_hard_pixels_and_clipped_to_its_rectangle() {
         let buffer = crate::ImageBuffer::from_rgba(
             2,
