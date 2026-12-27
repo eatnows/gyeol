@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// What the window offers an app. The shell implements it on a real window; tests use a recorder.
-pub trait Platform {
+pub(crate) trait Platform {
     fn set_ime_allowed(&self, allowed: bool);
     fn set_ime_cursor_area(&self, area: Rect);
     fn set_cursor(&self, cursor: crate::element::Cursor);

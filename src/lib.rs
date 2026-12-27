@@ -71,5 +71,5 @@ pub use scene::{
     Text, Transform,
 };
 pub use shaper::{Shaper, SpanRun, TextStyle};
-pub use shell::{App, Appearance, Cx, Material, Platform, WindowOptions, run, run_with};
+pub use shell::{App, Appearance, Cx, Material, WindowOptions, run, run_with};
 pub use view::{View, run_view, run_view_with};
