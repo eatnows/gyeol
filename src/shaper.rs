@@ -108,13 +108,13 @@ fn attrs((family, weight, italic): &FontKey) -> Attrs<'_> {
     attrs
 }
 
-/// The ascent and descent, in em, of the font that Latin text in `font` is drawn with.
+/// The ascent and descent, in em, of the primary font of `font`: as in CSS, the first one with a space.
 ///
-/// Shaping a letter, instead of looking the font up, leaves the choice to cosmic-text: it also settles
-/// missing families and weights, and Latin text sits where its own font puts it.
+/// Shaping a space, instead of looking the font up, leaves the choice to cosmic-text, which also settles
+/// missing families and weights. Symbol fonts have a space too, but often no Latin letters.
 fn primary_extent(fonts: &mut FontSystem, font: &FontKey) -> Option<(f32, f32)> {
     let mut buffer = Buffer::new(fonts, Metrics::new(16., 16.));
-    buffer.set_text("x", &attrs(font), Shaping::Advanced, None);
+    buffer.set_text(" ", &attrs(font), Shaping::Advanced, None);
     buffer.shape_until_scroll(fonts, false);
     let glyph = buffer.layout_runs().next()?.glyphs.first()?.clone();
     let font = fonts.get_font(glyph.font_id, glyph.font_weight)?;
@@ -928,6 +928,23 @@ mod tests {
             let drawn = buffer.layout_runs().next().unwrap().line_y;
             assert_eq!(drawn, own, "{style:?}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_symbol_font_without_latin_letters_keeps_its_own_baseline() {
+        let mut shaper = Shaper::new();
+        let style = TextStyle::new(16.).family("Zapf Dingbats");
+        let (buffer, fonts) = shaper.buffer_and_fonts("✓", style);
+        let own = buffer.buffer.layout_runs().next().unwrap();
+        let face = fonts.db().face(own.glyphs[0].font_id).unwrap();
+        assert_eq!(face.families[0].0, "Zapf Dingbats", "the font is there");
+        assert_eq!(buffer.layout_runs().next().unwrap().line_y, own.line_y);
+        let own = own.line_y;
+        assert_eq!(
+            drawn_baselines(&mut shaper, "Hello", &[], style, None),
+            [own]
+        );
     }
 
     #[test]
