@@ -668,6 +668,12 @@ impl Renderer {
         self.images.uploaded_bytes
     }
 
+    /// Leaves no room in the glyph atlas.
+    #[cfg(test)]
+    pub(crate) fn exhaust_glyph_atlas(&mut self) {
+        self.text.exhaust_atlas()
+    }
+
     /// The glyph atlas's side, and how many times it was emptied.
     #[cfg(test)]
     pub(crate) fn glyph_atlas(&self) -> (u32, u32) {

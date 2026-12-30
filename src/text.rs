@@ -239,6 +239,12 @@ impl TextSystem {
         }
     }
 
+    /// Leaves no room in the atlas, as if other glyphs had taken all of it.
+    #[cfg(test)]
+    pub fn exhaust_atlas(&mut self) {
+        self.atlas.shelves.y = self.atlas.shelves.size;
+    }
+
     /// The atlas's side, and how many times it was emptied.
     #[cfg(test)]
     pub fn atlas_stats(&self) -> (u32, u32) {
@@ -290,25 +296,30 @@ impl TextSystem {
                         );
                         let slot = match slot {
                             Ok(slot) => slot,
-                            Err(Full) => match on_full(cleared, self.atlas.shelves.size, max) {
-                                OnFull::Clear => {
-                                    cleared = true;
-                                    self.atlas.shelves = Shelves::new(self.atlas.shelves.size);
-                                    self.glyphs.clear();
-                                    #[cfg(test)]
-                                    {
-                                        self.clears += 1;
+                            Err(Full) => {
+                                let size = self.atlas.shelves.size;
+                                let side = match on_full(cleared, size, max) {
+                                    OnFull::Clear => {
+                                        cleared = true;
+                                        #[cfg(test)]
+                                        {
+                                            self.clears += 1;
+                                        }
+                                        Some(size)
                                     }
-                                    continue 'frame;
-                                }
-                                OnFull::Grow(size) => {
+                                    OnFull::Grow(side) => Some(side),
+                                    OnFull::Skip => None,
+                                };
+                                // Emptying also takes a new, zeroed texture: old glyphs left in
+                                // the gaps would show at the edges of scaled text.
+                                if let Some(side) = side {
                                     self.atlas =
-                                        Atlas::new(device, &self.atlas_layout, &self.sampler, size);
+                                        Atlas::new(device, &self.atlas_layout, &self.sampler, side);
                                     self.glyphs.clear();
                                     continue 'frame;
                                 }
-                                OnFull::Skip => None,
-                            },
+                                None
+                            }
                         };
                         let Some(slot) = slot else {
                             continue;
@@ -423,7 +434,7 @@ mod tests {
     use super::{ATLAS_SIZE, OnFull, Shelves, on_full};
     use crate::{
         renderer::Renderer,
-        scene::{Color, Scene, Text},
+        scene::{Color, Scene, Text, Transform},
         shaper::Shaper,
     };
 
@@ -575,5 +586,24 @@ mod tests {
             assert_drawn_like_new(&mut used, 400, &scene, &mut shaper);
         }
         assert_eq!(used.glyph_atlas(), (ATLAS_SIZE, 0));
+    }
+
+    #[test]
+    fn a_reused_atlas_has_nothing_of_the_old_glyphs_left_between_the_new_ones() {
+        let Some(mut used) = renderer(1300) else {
+            return;
+        };
+        let mut shaper = Shaper::new();
+        used.render_to_image(&grid(0..100, 120., 10, 130), &mut shaper);
+        used.exhaust_glyph_atlas();
+        // Scaled text samples right at glyph edges, where leftovers would show.
+        let mut scene = grid(200..300, 30., 10, 40);
+        for item in &mut scene.items {
+            if let crate::scene::Item::Text(text) = item {
+                text.transform = Transform::scaling(1.5, (0., 0.));
+            }
+        }
+        assert_drawn_like_new(&mut used, 1300, &scene, &mut shaper);
+        assert_eq!(used.glyph_atlas().1, 1, "the atlas was reused");
     }
 }
