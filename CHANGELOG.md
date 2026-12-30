@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.0](https://github.com/eatnows/gyeol/compare/v0.11.2...v0.12.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **view:** Enter and Space no longer call `on_click` on an element that got its focus from a mouse click.
+
+### Bug Fixes
+
+* **view:** press a focused element with Enter or Space only after Tab ([700ccf0](https://github.com/eatnows/gyeol/commit/700ccf035d7cf188063856aa205ad60939b75ea9))
+
 ## [0.11.2](https://github.com/eatnows/gyeol/compare/v0.11.1...v0.11.2) (2026-12-30)
 
 
