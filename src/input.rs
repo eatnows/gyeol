@@ -2837,7 +2837,7 @@ mod tests {
         #[test]
         fn a_korean_composition_that_outgrows_its_line_takes_its_word_down() {
             let mut h = area("", None);
-            let text = "가나다라 마바사아 자차카타";
+            let text = "가나다라 마바사 자차";
             let width = Shaper::new().width(text, 16.);
             assert!(width < 200., "starts on one line: {width}");
             // Words are added until the composed syllable is the one that does not fit.
