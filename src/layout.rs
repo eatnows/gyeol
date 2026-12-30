@@ -57,12 +57,9 @@ struct TextLeaf {
 }
 
 impl TextLeaf {
-    fn width(&self, shaper: &mut Shaper) -> f32 {
-        if self.spans.is_empty() {
-            shaper.width(&self.content, self.style)
-        } else {
-            shaper.rich_width(&self.spans, self.style)
-        }
+    /// The size of its lines wrapped at `wrap` (none: only at line breaks).
+    fn size(&self, shaper: &mut Shaper, wrap: Option<f32>) -> (f32, f32) {
+        shaper.measure(&self.content, &self.spans, self.style, wrap)
     }
 
     fn first_line_width(&self, shaper: &mut Shaper) -> f32 {
@@ -493,7 +490,7 @@ pub(crate) fn layout_and_paint_at<S>(
         let (w, h) = match leaf {
             Some(leaf) if leaf.wrap => {
                 // The width this text may use: a decided one, else what the parent offers. Under a
-                // min/max-content probe there is none, so it measures as one line.
+                // min/max-content probe there is none, so it measures unwrapped.
                 let limit = input
                     .known_dimensions
                     .width
@@ -503,28 +500,23 @@ pub(crate) fn layout_and_paint_at<S>(
                     });
                 match limit {
                     Some(limit) => {
-                        let wrap = wrap_width(limit);
-                        let (w, h) = if leaf.spans.is_empty() {
-                            shaper.wrapped_size(&leaf.content, leaf.style, wrap)
-                        } else {
-                            shaper.rich_wrapped_size(&leaf.spans, leaf.style, wrap)
-                        };
+                        let (w, h) = leaf.size(shaper, Some(wrap_width(limit)));
                         // The slack is for wrapping only: the box is not wider than offered.
                         (w.min(limit), h)
                     }
                     None => {
+                        let (w, h) = leaf.size(shaper, None);
                         // Flexbox does not shrink an item below its min-content width. A longer later
                         // line can wrap, so it must not keep the text from shrinking: the first does.
-                        let w = if input.available_space.width == AvailableSpace::MinContent {
-                            leaf.first_line_width(shaper)
+                        if input.available_space.width == AvailableSpace::MinContent {
+                            (leaf.first_line_width(shaper), h)
                         } else {
-                            leaf.width(shaper)
-                        };
-                        (w, Shaper::line_height(leaf.style.size))
+                            (w, h)
+                        }
                     }
                 }
             }
-            Some(leaf) => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
+            Some(leaf) => leaf.size(shaper, None),
             None => (0., 0.),
         };
         LayoutOutput::from_outer_size(taffy::Size {
@@ -870,8 +862,8 @@ pub(crate) fn layout_and_paint_at<S>(
     {
         let label = node.tooltip.as_deref().expect("checked");
         let style = TextStyle::new(12.);
-        let width = shaper.width(label, style) + 16.;
-        let height = Shaper::line_height(style.size) + 8.;
+        let (width, height) = shaper.measure(label, &[], style, None);
+        let (width, height) = (width + 16., height + 8.);
         let (left, top) = node.transform.apply((node.bounds.x, node.bounds.y));
         let (_, bottom) = node
             .transform
@@ -1997,6 +1989,70 @@ mod tests {
                 assert_eq!(hit, (run.span == 1).then_some(1), "{width} wide, {run:?}");
             }
         }
+    }
+
+    #[test]
+    fn unwrapped_text_is_as_tall_as_the_lines_its_breaks_make() {
+        use crate::{element::rich_text, rich::Span};
+        let mut shaper = Shaper::new();
+        // The empty line after a final break counts in plain text; rich text is shaped without it.
+        for (content, plain, rich) in [
+            ("", 1., 1.),
+            ("one line", 1., 1.),
+            ("a long title that was cut sho…", 1., 1.),
+            ("one\ntwo", 2., 2.),
+            ("one\r\ntwo", 2., 2.),
+            ("one\n\nthree", 3., 3.),
+            ("one\n", 2., 1.),
+            ("one\r\n", 2., 1.),
+        ] {
+            let half = content.len() / 2;
+            let spans = [Span::new(&content[..half]), Span::new(&content[half..])];
+            for (child, lines, kind) in [
+                (text(content), plain, "plain"),
+                (rich_text(spans), rich, "rich"),
+            ] {
+                let root = div().child(child).child(div().h(10.));
+                let (laid, _) = lay(root, &mut shaper);
+                let expected = lines * Shaper::line_height(14.);
+                assert_eq!(b(&laid, 1).3, expected, "{kind} {content:?}");
+                assert_eq!(b(&laid, 2).1, expected, "what follows {kind} {content:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_with_a_height_of_its_own_keeps_it_whatever_its_text() {
+        let mut shaper = Shaper::new();
+        for content in ["Open", "a long title that was cut sho…", "one\ntwo\nthree"] {
+            let button = div().row().items_center().h(28.).child(text(content));
+            let root = div().child(button).child(div().h(10.));
+            let (laid, _) = lay(root, &mut shaper);
+            assert_eq!(b(&laid, 1).3, 28., "{content:?}");
+            assert_eq!(b(&laid, 3).1, 28., "what follows {content:?}");
+        }
+    }
+
+    #[test]
+    fn a_tooltip_covers_every_line_of_its_label() {
+        let mut shaper = Shaper::new();
+        let size = |label: &str, shaper: &mut Shaper| {
+            let root: Element<()> = div().child(div().w(40.).h(20.).tooltip(label));
+            let (_, scene) = layout_and_paint(
+                root,
+                SIZE,
+                (10., 10.),
+                Color::hex(0xffffff),
+                shaper,
+                &mut ScrollStore::new(),
+            );
+            let label = scene.quads().last().unwrap().bounds;
+            (label.w, label.h)
+        };
+        let line = Shaper::line_height(12.);
+        let (w, h) = size("a longer line", &mut shaper);
+        assert_eq!(h, line + 8.);
+        assert_eq!(size("one\na longer line", &mut shaper), (w, 2. * line + 8.));
     }
 
     #[test]
