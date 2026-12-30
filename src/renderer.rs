@@ -668,6 +668,12 @@ impl Renderer {
         self.images.uploaded_bytes
     }
 
+    /// The glyph atlas's side, and how many times it was emptied.
+    #[cfg(test)]
+    pub(crate) fn glyph_atlas(&self) -> (u32, u32) {
+        self.text.atlas_stats()
+    }
+
     /// Draws `scene` into `view`, a texture of the surface's size and format.
     fn render_to(&mut self, scene: &Scene, shaper: &mut Shaper, view: &wgpu::TextureView) {
         let (w, h) = self.logical_size();
