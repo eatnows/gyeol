@@ -5,8 +5,8 @@ use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, LayoutRun, Metrics, Shaping, Style as FontStyle, Weight,
-    Wrap, fontdb,
+    Attrs, Buffer, Ellipsize, Family, FontSystem, LayoutRun, Metrics, ShapeBuffer, ShapeGlyph,
+    ShapeLine, ShapeWord, Shaping, Style as FontStyle, Weight, Wrap, fontdb,
 };
 
 use crate::{rich::Span, scene::Rect};
@@ -127,6 +127,188 @@ fn primary_extent(fonts: &mut FontSystem, font: &FontKey) -> Option<(f32, f32)> 
 fn in_em(ascent: f32, descent: f32, units_per_em: u16) -> Option<(f32, f32)> {
     let em = f32::from(units_per_em);
     (em > 0.).then_some((ascent / em, -descent / em))
+}
+
+/// Korean: syllables, and the jamo of decomposed (NFD) and compatibility text.
+fn is_hangul(c: char) -> bool {
+    matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}'
+        | '\u{AC00}'..='\u{D7FF}' | '\u{FFA0}'..='\u{FFDC}')
+}
+
+/// Whether words end at `c`: at whitespace, except the no-break spaces, and at a zero width space.
+fn is_word_end(c: char) -> bool {
+    c == '\u{200B}' || c.is_whitespace() && !matches!(c, '\u{A0}' | '\u{2007}' | '\u{202F}')
+}
+
+/// cosmic-text follows UAX #14, which lets a line break between any two Korean syllables, so wrapping
+/// splits words. This ends a `BufferLine` at the space before each such word instead.
+///
+/// That space, and any before it that the line has no room for, is left out of the buffer as at any
+/// other soft wrap. The line before records how many bytes that was in [`BufferLine::metadata`], which
+/// nothing else sets: that is how [`Shaper::visual_lines`] counts them.
+///
+/// Paragraphs with a tab or right-to-left text are left as they are. Tab stops count from the start
+/// of a `BufferLine`, so splitting one would move them, and finding that out means shaping it again.
+fn keep_korean_words(buffer: &mut Buffer, fonts: &mut FontSystem, size: f32, wrap: f32) {
+    let mut scratch = ShapeBuffer::default();
+    let mut i = 0;
+    // The lines split off are visited too, and laid out again from what they hold.
+    while i < buffer.lines.len() {
+        // A paragraph on one line has nothing to move.
+        let wrapped = buffer
+            .line_layout(fonts, i)
+            .is_some_and(|lines| lines.len() > 1);
+        let line = &buffer.lines[i];
+        let starts = match line.shape_opt() {
+            Some(shape)
+                if wrapped
+                    && !shape.rtl
+                    && shape.spans.len() == 1
+                    && !line.text().contains('\t')
+                    && line.text().contains(is_hangul) =>
+            {
+                split_words(line.text(), shape, &mut scratch, size, wrap)
+            }
+            _ => Vec::new(),
+        };
+        if starts.is_empty() {
+            i += 1;
+            continue;
+        }
+        let after = buffer.lines[i].metadata();
+        // Cut from the end: `split_off` leaves the front its whole capacity, so cutting from the front
+        // would hold the rest of the paragraph once for every line.
+        let mut rest: Vec<_> = starts
+            .iter()
+            .rev()
+            .map(|&start| buffer.lines[i].split_off(start))
+            .collect();
+        rest.reverse();
+        buffer.lines.splice(i + 1..i + 1, rest);
+        for at in i..i + starts.len() {
+            let len = buffer.lines[at].text().len();
+            let mut end = len;
+            loop {
+                end -= 1;
+                buffer.lines[at].split_off(end);
+                if !buffer.lines[at].text().ends_with(' ')
+                    || buffer
+                        .line_layout(fonts, at)
+                        .is_some_and(|lines| lines.iter().all(|l| l.w <= wrap))
+                {
+                    break;
+                }
+            }
+            buffer.lines[at].set_metadata(len - end);
+        }
+        if let Some(gap) = after {
+            buffer.lines[i + starts.len()].set_metadata(gap);
+        }
+        // `i` again: what is left of it has to be laid out.
+    }
+}
+
+/// `words` cut at every space, so a line may break there, and where the words start that
+/// cosmic-text had kept together with the one before: it does not break `값 /tmp` at its space.
+fn words_at_spaces(text: &str, words: &[ShapeWord]) -> (Vec<ShapeWord>, Vec<usize>) {
+    let (mut split, mut glued) = (Vec::new(), Vec::new());
+    for word in words {
+        let is_space = |g: &ShapeGlyph| &text[g.start..g.end] == " ";
+        for glyphs in word.glyphs.chunk_by(|a, b| is_space(a) == is_space(b)) {
+            let blank = is_space(&glyphs[0]);
+            if blank && !word.blank {
+                glued.push(glyphs[glyphs.len() - 1].end);
+            }
+            split.push(ShapeWord {
+                blank: word.blank || blank,
+                glyphs: glyphs.to_vec(),
+            });
+        }
+    }
+    (split, glued)
+}
+
+/// Where new lines must start when wrapping `shape` (of `text`, left to right) at `wrap`: at a
+/// Korean word that would be split, or at a space cosmic-text would not break at by itself.
+/// cosmic-text fills the lines here, one at a time, from the words already shaped.
+fn split_words(
+    text: &str,
+    shape: &ShapeLine,
+    scratch: &mut ShapeBuffer,
+    size: f32,
+    wrap: f32,
+) -> Vec<usize> {
+    // New lines only start after a space.
+    let Some(last_space) = text.rfind(' ') else {
+        return Vec::new();
+    };
+    // Where each word starts, and whether it is Korean: found once, however many lines a word fills.
+    let kinds: Vec<(usize, bool)> = text
+        .split(is_word_end)
+        .map(|w| {
+            let start = w.as_ptr() as usize - text.as_ptr() as usize;
+            (start, w.contains(is_hangul))
+        })
+        .collect();
+    let (words, glued) = words_at_spaces(text, &shape.spans[0].words);
+    let mut probe = shape.clone();
+    let mut layout = Vec::new();
+    let mut starts = Vec::new();
+    // The byte the next line starts at, and the first word reaching past it.
+    let (mut from, mut first) = (0, 0);
+    while from <= last_space {
+        // Enough words to fill a line and spill over.
+        let (mut width, mut spilled) = (0., 0);
+        let line = &mut probe.spans[0].words;
+        line.clear();
+        for word in &words[first..] {
+            let mut word = word.clone();
+            word.glyphs.retain(|g| g.start >= from);
+            width += word.width(size);
+            spilled += usize::from(!word.blank && width > wrap);
+            line.push(word);
+            if spilled == 2 {
+                break;
+            }
+        }
+        probe.layout_to_buffer(
+            scratch,
+            size,
+            Some(wrap),
+            Wrap::WordOrGlyph,
+            Ellipsize::None,
+            None,
+            &mut layout,
+            None,
+            Default::default(),
+        );
+        // Past `from`, so this ends even where nothing fits and a line comes out empty.
+        let Some(next) = layout
+            .iter()
+            .filter_map(|l| l.glyphs.iter().map(|g| g.start).min())
+            .find(|&next| next > from)
+        else {
+            return starts;
+        };
+        let inside_a_word =
+            !text[..next].ends_with(is_word_end) && !text[next..].starts_with(is_word_end);
+        let start = if inside_a_word {
+            let (word, korean) = kinds[kinds.partition_point(|&(start, _)| start <= next) - 1];
+            // A word that starts its line is wider than the line, and may be split.
+            (korean && text[..word].ends_with(' ')).then_some(word)
+        } else {
+            let word = text.len() - text[next..].trim_start_matches(' ').len();
+            glued.binary_search(&word).is_ok().then_some(word)
+        };
+        if let Some(start) = start.filter(|&start| start > from) {
+            starts.push(start);
+            from = start;
+        } else {
+            from = next;
+        }
+        first = words.partition_point(|w| w.glyphs.iter().all(|g| g.end <= from));
+    }
+    starts
 }
 
 /// Laid-out text whose lines all have their baseline at the same height.
@@ -364,6 +546,10 @@ impl Shaper {
     /// The size of `text` wrapped to lines at most `max_width` wide: at spaces, or between characters
     /// when a single word is wider than that (so unspaced Korean or CJK text breaks anywhere). Explicit
     /// `\n` start new lines; each line is [`Shaper::line_height`] tall. The width is the longest line.
+    ///
+    /// A Korean word is kept whole when a plain space (U+0020) comes before it. It may still break
+    /// between syllables in a paragraph with a tab or right-to-left text, or next to other spaces
+    /// such as U+3000 or U+200B.
     pub fn wrapped_size(
         &mut self,
         text: &str,
@@ -481,8 +667,8 @@ impl Shaper {
         text.len()
     }
 
-    /// The lines `text` is laid out in when wrapped at `wrap` (none: only at `\n`), for placing a caret.
-    /// `text` may only break lines with `\n`.
+    /// The lines `text` is laid out in when wrapped at `wrap` (none: only at line breaks), for placing a
+    /// caret.
     pub(crate) fn visual_lines(
         &mut self,
         text: &str,
@@ -490,9 +676,14 @@ impl Shaper {
         wrap: Option<f32>,
     ) -> Vec<VisualLine> {
         let (buffer, _) = self.buffer_and_fonts_wrapped(text, &[], style.into(), wrap);
-        // Glyph offsets count from the start of their paragraph.
+        // Glyph offsets count from the start of their `BufferLine`: a paragraph, or a part of one that
+        // `keep_korean_words` split off, with the bytes it left out before it.
+        let paragraphs = &buffer.buffer.lines;
         let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        for (i, line) in paragraphs.iter().enumerate() {
+            let gap = line.metadata().unwrap_or(line.ending().as_str().len());
+            starts.push(starts[i] + line.text().len() + gap);
+        }
         let runs: Vec<_> = buffer.layout_runs().collect();
         let mut lines = Vec::with_capacity(runs.len());
         for (n, run) in runs.iter().enumerate() {
@@ -511,7 +702,9 @@ impl Shaper {
                 height: run.line_height,
                 width: run.line_w,
                 glyphs,
-                hard_end: runs.get(n + 1).is_none_or(|next| next.line_i != run.line_i),
+                hard_end: runs.get(n + 1).is_none_or(|next| {
+                    next.line_i != run.line_i && paragraphs[run.line_i].metadata().is_none()
+                }),
             });
         }
         lines
@@ -592,6 +785,9 @@ impl Shaper {
                     );
                 }
                 buffer.shape_until_scroll(&mut self.fonts, false);
+                if let Some(wrap) = wrap.filter(|_| text.contains(is_hangul)) {
+                    keep_korean_words(&mut buffer, &mut self.fonts, size, wrap);
+                }
                 let extent = *self
                     .extents
                     .entry(base_font)
@@ -1180,5 +1376,395 @@ mod tests {
             1,
             "stopping before the newline does not select it"
         );
+    }
+
+    // ---- Korean words ----
+
+    const PROSE: &str =
+        "저장하지 않은 변경 사항이 있습니다. 창을 닫으면 작업한 내용이 모두 사라집니다.";
+    const MIXED: &str = "설정 파일은 /Users/guest/설정.toml 또는 /tmp 에 123개를 (기본값)은 둡니다 -- 그림.png를 \
+                         한글 and English 섞인 文章 漢字かな 그리고 another-word";
+    const JAMO: &str = "ㅋㅋㅋㅋ 정말 ㅏㅏㅏㅏ 그렇네 ㄱㄱㄱ 맞아요";
+    const SPACED: &str =
+        "저장하지   않은    변경     사항이 있습니다.  창을  닫으면   작업한      내용이  모두";
+
+    /// `text` with its Hangul syllables decomposed into jamo, as macOS file names are.
+    fn nfd(text: &str) -> String {
+        let jamo = |base: u32, i: u32| char::from_u32(base + i).unwrap();
+        let mut out = String::new();
+        for c in text.chars() {
+            match u32::from(c).checked_sub(0xAC00).filter(|&i| i < 11172) {
+                Some(i) => {
+                    out.extend([jamo(0x1100, i / 588), jamo(0x1161, i % 588 / 28)]);
+                    if i % 28 > 0 {
+                        out.push(jamo(0x11A7, i % 28));
+                    }
+                }
+                None => out.push(c),
+            }
+        }
+        out
+    }
+
+    fn korean_texts() -> [String; 4] {
+        [PROSE.into(), MIXED.into(), JAMO.into(), nfd(PROSE)]
+    }
+
+    /// Words as a reader sees them, with the byte each starts at.
+    fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+        text.split_whitespace()
+            .map(move |w| (w.as_ptr() as usize - text.as_ptr() as usize, w))
+    }
+
+    fn is_korean(word: &str) -> bool {
+        word.chars()
+            .any(|c| matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}'))
+    }
+
+    fn line_texts<'a>(shaper: &mut Shaper, text: &'a str, width: f32) -> Vec<&'a str> {
+        shaper
+            .visual_lines(text, 14., Some(width))
+            .iter()
+            .map(|l| &text[l.start..l.end])
+            .collect()
+    }
+
+    /// What cosmic-text lays out by itself: each line's paragraph, width and glyphs.
+    type Laid = Vec<(usize, u32, Vec<(usize, usize, u32, u32)>)>;
+
+    fn laid<'a>(runs: impl Iterator<Item = LayoutRun<'a>>) -> Laid {
+        runs.map(|r| {
+            let glyphs = r
+                .glyphs
+                .iter()
+                .map(|g| (g.start, g.end, g.x.to_bits(), g.w.to_bits()))
+                .collect();
+            (r.line_i, r.line_w.to_bits(), glyphs)
+        })
+        .collect()
+    }
+
+    fn cosmic_alone(shaper: &mut Shaper, text: &str, width: f32) -> Laid {
+        let mut buffer = Buffer::new(&mut shaper.fonts, Metrics::new(14., 20.));
+        buffer.set_wrap(Wrap::WordOrGlyph);
+        buffer.set_size(Some(width), None);
+        buffer.set_text(text, &Attrs::new(), Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut shaper.fonts, false);
+        laid(buffer.layout_runs())
+    }
+
+    fn ours(shaper: &mut Shaper, text: &str, width: f32) -> Laid {
+        let (buffer, _) =
+            shaper.buffer_and_fonts_wrapped(text, &[], TextStyle::new(14.), Some(width));
+        laid(buffer.layout_runs())
+    }
+
+    #[test]
+    fn a_korean_word_that_does_not_fit_moves_to_the_next_line_whole() {
+        let mut shaper = Shaper::new();
+        let width = shaper.width("저장하지 않은 변", 14.) + 0.5;
+        assert_eq!(line_texts(&mut shaper, PROSE, width)[0], "저장하지 않은");
+    }
+
+    #[test]
+    fn the_space_before_a_slash_is_a_place_to_wrap_like_any_other() {
+        let mut shaper = Shaper::new();
+        let width = shaper.width("설정 파일은 /", 14.) + 0.5;
+        assert_eq!(line_texts(&mut shaper, MIXED, width)[0], "설정 파일은");
+    }
+
+    #[test]
+    fn a_word_wider_than_the_line_starts_its_own_line_and_breaks_between_syllables() {
+        let mut shaper = Shaper::new();
+        let lines = line_texts(&mut shaper, "앞 가나다라마바사아자차카타파하", 70.);
+        assert_eq!(lines[0], "앞");
+        assert!(lines.len() > 2, "{lines:?}");
+        assert_eq!(lines[1..].concat(), "가나다라마바사아자차카타파하");
+    }
+
+    #[test]
+    fn no_korean_word_that_fits_a_line_is_ever_broken_in_two() {
+        let mut shaper = Shaper::new();
+        for text in korean_texts().iter().map(String::as_str).chain([SPACED]) {
+            for width in 40..420 {
+                let width = width as f32 + 0.5;
+                let lines = shaper.visual_lines(text, 14., Some(width));
+                for (start, word) in words(text).filter(|(_, w)| is_korean(w)) {
+                    let end = start + word.len();
+                    assert!(
+                        shaper.width(word, 14.) > width - 0.01
+                            || lines.iter().any(|l| l.start <= start && end <= l.end),
+                        "{word:?} is broken at {width}: {:?}",
+                        line_texts(&mut shaper, text, width)
+                    );
+                }
+                // Every visible character is on exactly one line, in order.
+                let mut at = 0;
+                for l in &lines {
+                    assert!(l.start >= at && text[at..l.start].trim().is_empty());
+                    at = l.end;
+                }
+                assert!(text[at..].trim().is_empty(), "{text:?} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_korean_word_moves_down_only_when_it_does_not_fit() {
+        let mut shaper = Shaper::new();
+        for text in korean_texts() {
+            for width in 40..420 {
+                let width = width as f32 + 0.5;
+                let lines = shaper.visual_lines(&text, 14., Some(width));
+                for pair in lines.windows(2) {
+                    let next = words(&text).find(|&(start, _)| start == pair[1].start);
+                    let Some((start, word)) = next.filter(|(_, w)| is_korean(w)) else {
+                        continue;
+                    };
+                    let joined = &text[pair[0].start..start + word.len()];
+                    assert!(
+                        shaper.width(joined, 14.) > width - 0.01,
+                        "{word:?} had room at {width}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn korean_text_measures_the_width_and_lines_it_is_drawn_with() {
+        let mut shaper = Shaper::new();
+        for text in korean_texts() {
+            for width in 40..420 {
+                let width = width as f32 + 0.5;
+                let (measured, height) = shaper.wrapped_size(&text, 14., width);
+                assert!(measured <= width, "{measured} at {width}: {text:?}");
+                let lines = shaper.visual_lines(&text, 14., Some(width));
+                assert_eq!(lines.len() as f32 * Shaper::line_height(14.), height);
+                assert_eq!(
+                    shaper.wrapped_size(&text, 14., measured + 0.01).1,
+                    height,
+                    "wrapped again at the measured width {measured} (from {width}): {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn runs_of_spaces_overflow_no_more_often_than_without_word_wrapping() {
+        let mut shaper = Shaper::new();
+        let (mut before, mut after) = ((0, 0), (0, 0));
+        for width in 40..420 {
+            let width = width as f32 + 0.5;
+            let again = |l: &Laid| {
+                let widest = l.iter().map(|l| f32::from_bits(l.1)).fold(0., f32::max);
+                crate::layout::wrap_width(widest)
+            };
+            let over = |l: &Laid| l.iter().filter(|l| f32::from_bits(l.1) > width).count();
+            let native = cosmic_alone(&mut shaper, SPACED, width);
+            let kept = ours(&mut shaper, SPACED, width);
+            before.0 += over(&native);
+            after.0 += over(&kept);
+            before.1 += usize::from(
+                cosmic_alone(&mut shaper, SPACED, again(&native)).len() != native.len(),
+            );
+            after.1 += usize::from(ours(&mut shaper, SPACED, again(&kept)).len() != kept.len());
+        }
+        assert!(
+            after.0 <= before.0,
+            "overflowing lines: {before:?} -> {after:?}"
+        );
+        assert!(
+            after.1 <= before.1,
+            "unstable widths: {before:?} -> {after:?}"
+        );
+    }
+
+    #[test]
+    fn spaces_the_line_above_has_no_room_for_are_left_out_of_both() {
+        let mut shaper = Shaper::new();
+        let text = ".x     .다";
+        let width = shaper.width(".x   ", 14.) + 0.5;
+        let lines = shaper.visual_lines(text, 14., Some(width));
+        assert!(lines.iter().all(|l| l.width <= width), "{lines:?}");
+        assert_eq!(&text[lines.last().unwrap().start..], ".다");
+    }
+
+    #[test]
+    fn a_space_cosmic_text_does_not_break_at_still_ends_a_line() {
+        let mut shaper = Shaper::new();
+        // UAX #14 allows no break between `(` and what follows, spaces or not.
+        let text = "가나 (  값은 둡니다";
+        let width = shaper.width("가나 ( ", 14.) + 0.5;
+        assert_eq!(line_texts(&mut shaper, text, width)[0].trim_end(), "가나 (");
+        // A space before the only word of a line is such a place too.
+        let width = shaper.width(" 가나다", 14.) - 1.;
+        assert_eq!(line_texts(&mut shaper, " 가나다", width), ["", "가나다"]);
+    }
+
+    #[test]
+    fn a_paragraph_with_a_tab_is_left_to_cosmic_text() {
+        let mut shaper = Shaper::new();
+        for text in [
+            "저장하지 않은\t변경 사항이 있습니다. 창을 닫으면\t",
+            "한글이다\t\t\t\t값은",
+        ] {
+            for width in 20..300 {
+                let width = width as f32 + 0.5;
+                assert_eq!(
+                    ours(&mut shaper, text, width),
+                    cosmic_alone(&mut shaper, text, width),
+                    "{width}"
+                );
+            }
+        }
+        // Only that paragraph.
+        let width = shaper.width("저장하지 않은 변", 14.) + 0.5;
+        let lines = line_texts(&mut shaper, "가\t나\n저장하지 않은 변경", width);
+        assert_eq!(lines, ["가\t나", "저장하지 않은", "변경"]);
+    }
+
+    #[test]
+    fn a_word_without_korean_breaks_as_before_in_korean_text() {
+        let mut shaper = Shaper::new();
+        let text = "한 文章漢字文章漢字文章漢字 Supercalifragilistic";
+        for width in 30..200 {
+            let width = width as f32 + 0.5;
+            assert_eq!(
+                ours(&mut shaper, text, width),
+                cosmic_alone(&mut shaper, text, width),
+                "{width}"
+            );
+        }
+    }
+
+    #[test]
+    fn splitting_a_long_paragraph_does_not_keep_its_whole_length_in_every_line() {
+        let mut shaper = Shaper::new();
+        let text = PROSE.repeat(20);
+        let mut buffer = Buffer::new(&mut shaper.fonts, Metrics::new(14., 20.));
+        buffer.set_wrap(Wrap::WordOrGlyph);
+        buffer.set_size(Some(100.), None);
+        buffer.set_text(&text, &Attrs::new(), Shaping::Advanced, None);
+        keep_korean_words(&mut buffer, &mut shaper.fonts, 14., 100.);
+        assert!(buffer.lines.len() > 50, "{} pieces", buffer.lines.len());
+        let held: usize = buffer
+            .lines
+            .drain(..)
+            .map(|line| line.into_text().capacity())
+            .sum();
+        assert!(held < 4 * text.len(), "{held} bytes for {}", text.len());
+    }
+
+    #[test]
+    fn text_without_korean_is_laid_out_as_cosmic_text_does_it() {
+        let mut shaper = Shaper::new();
+        for text in [
+            "Closing the window   discards /Users/guest/file-name.txt\tand everything you did.",
+            "关闭窗口后，所做的工作都会消失。ウィンドウを閉じると作業内容は失われます。",
+            "a\r\nb c d e f g h\n\nsupercalifragilisticexpialidocious",
+        ] {
+            for width in 20..300 {
+                let width = width as f32 + 0.5;
+                assert_eq!(
+                    ours(&mut shaper, text, width),
+                    cosmic_alone(&mut shaper, text, width),
+                    "{width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_paragraph_with_right_to_left_text_is_left_to_cosmic_text() {
+        let mut shaper = Shaper::new();
+        for text in ["저장 שלום עולם 저장하지않은 변경", "שלום 저장하지않은 עולם"]
+        {
+            for width in 30..200 {
+                let width = width as f32 + 0.5;
+                assert_eq!(
+                    ours(&mut shaper, text, width),
+                    cosmic_alone(&mut shaper, text, width),
+                    "{width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn line_offsets_count_every_kind_of_line_break() {
+        let mut shaper = Shaper::new();
+        let text = "가나다 라마바 사아자\r\n차카타 파하거\r너더러 머버서";
+        let width = shaper.width("라마바", 14.) + 0.5;
+        assert_eq!(
+            line_texts(&mut shaper, text, width),
+            [
+                "가나다",
+                "라마바",
+                "사아자",
+                "차카타",
+                "파하거",
+                "너더러",
+                "머버서"
+            ]
+        );
+        let lines = shaper.visual_lines(text, 14., Some(width));
+        assert_eq!(
+            lines.iter().map(|l| l.hard_end).collect::<Vec<_>>(),
+            [false, false, true, false, true, false, true]
+        );
+    }
+
+    #[test]
+    fn spans_of_different_fonts_wrap_at_words_and_keep_their_glyphs() {
+        let mut shaper = Shaper::new();
+        let spans = [
+            Span::new("저장하지 않은 변"),
+            Span::new("경 사항이").bold(),
+            Span::new(" 있습니다. "),
+            Span::new("자세히 알아보기").family(crate::os::MONOSPACE),
+            Span::new("\n창을 닫으면 "),
+            Span::new("사라집니다").italic(),
+        ];
+        let text = crate::rich::concat(&spans);
+        let span_of = |byte: usize| {
+            let mut end = 0;
+            spans
+                .iter()
+                .position(|s| {
+                    end += s.text.len();
+                    byte < end
+                })
+                .unwrap()
+        };
+        for width in 130..420 {
+            let width = width as f32 + 0.5;
+            let (buffer, _) =
+                shaper.buffer_and_fonts_wrapped(&text, &spans, TextStyle::new(14.), Some(width));
+            let (mut at, mut paragraph, mut lines) = (0, usize::MAX, Vec::new());
+            for run in buffer.layout_runs() {
+                if run.line_i != paragraph {
+                    paragraph = run.line_i;
+                    at += text[at..].find(run.text).expect("its text, in order");
+                }
+                for g in run.glyphs {
+                    assert_eq!(g.metadata, span_of(at + g.start), "at {width}");
+                }
+                let start = run.glyphs.iter().map(|g| g.start).min().unwrap();
+                let end = run.glyphs.iter().map(|g| g.end).max().unwrap();
+                lines.push(at + start..at + end);
+                if run.glyphs.iter().any(|g| g.end == run.text.len()) {
+                    at += run.text.len();
+                }
+            }
+            for (start, word) in words(&text) {
+                assert!(
+                    lines
+                        .iter()
+                        .any(|l| l.start <= start && start + word.len() <= l.end),
+                    "{word:?} is broken at {width}: {lines:?}"
+                );
+            }
+        }
     }
 }

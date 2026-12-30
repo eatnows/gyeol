@@ -2794,6 +2794,77 @@ mod tests {
         }
 
         #[test]
+        fn korean_wraps_at_words_without_moving_any_byte_of_the_field() {
+            let text = "지금까지 작업하던 문서 변경사항전부 사라집니다";
+            let mut h = area(text, None);
+            let lines = lines_of(text);
+            let drawn: Vec<_> = lines.iter().map(|l| &text[l.start..l.end]).collect();
+            assert!(lines.len() >= 2, "{drawn:?}");
+            for pair in lines.windows(2) {
+                assert_eq!(&text[pair[0].end..pair[1].start], " ", "{drawn:?}");
+                assert!(!pair[0].hard_end);
+            }
+
+            // Home and End stay on the line, Up and Down move between them.
+            h.click((21., 31.));
+            press(&mut h, NamedKey::End);
+            assert_eq!(input(&h).caret(), lines[0].end);
+            assert_eq!(h.ime_cursor_area().unwrap().y, 20.);
+            press(&mut h, NamedKey::ArrowRight);
+            assert_eq!(input(&h).caret(), lines[1].start);
+            assert_eq!(h.ime_cursor_area().unwrap().y, 42.);
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(input(&h).caret(), 0);
+            press(&mut h, NamedKey::ArrowDown);
+            assert_eq!(input(&h).caret(), lines[1].start);
+            press(&mut h, NamedKey::End);
+            assert_eq!(input(&h).caret(), lines[1].end);
+            press(&mut h, NamedKey::Home);
+            assert_eq!(input(&h).caret(), lines[1].start);
+
+            // A selection across the wrap copies the space that is there.
+            press_with(&mut h, shift(), NamedKey::ArrowUp);
+            assert_eq!(input(&h).selected_text(), &text[..lines[1].start]);
+            assert_eq!(selection_quads(&h).len(), 1);
+            h.set_modifiers(cmd());
+            h.key(Key::Char("a".into()), Some("a"));
+            h.key(Key::Char("c".into()), Some("c"));
+            h.set_modifiers(Modifiers::default());
+            assert_eq!(h.clipboard().as_deref(), Some(text));
+            assert_eq!(input(&h).text(), text);
+        }
+
+        #[test]
+        fn a_korean_composition_that_outgrows_its_line_takes_its_word_down() {
+            let mut h = area("", None);
+            let text = "가나다라 마바사아 자차카타";
+            let width = Shaper::new().width(text, 16.);
+            assert!(width < 200., "starts on one line: {width}");
+            // Words are added until the composed syllable is the one that does not fit.
+            let mut typed = String::from(text);
+            while Shaper::new().width(&format!("{typed}파"), 16.) <= 200.5 {
+                typed.push('파');
+            }
+            h.state_mut().input.set_text(typed.as_str());
+            h.state_mut().input.move_to(typed.len(), false);
+            h.ime(Ime::Preedit {
+                text: "파".into(),
+                cursor: None,
+            });
+            h.frame();
+            let at = h.ime_cursor_area().unwrap();
+            let word = typed.rsplit(' ').next().unwrap();
+            let after = Shaper::new().width(&format!("{word}파"), 16.);
+            assert_eq!(at.y, 42., "on the second line");
+            assert!(
+                (at.x - (20. + after)).abs() < 0.5,
+                "after its whole word: {at:?}"
+            );
+            h.ime(Ime::Commit("파".into()));
+            assert_eq!(input(&h).text(), format!("{typed}파"));
+        }
+
+        #[test]
         fn wrapping_at_spaces_keeps_the_caret_on_the_line_it_is_drawn_on() {
             let text = "alpha beta gamma delta epsilon zeta eta theta";
             let mut h = area(text, None);
