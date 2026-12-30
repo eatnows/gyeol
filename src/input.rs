@@ -44,6 +44,7 @@ use std::{
 use crate::{
     element::{Element, div, rich_text, text},
     event::{Event, Ime, Key, Modifiers, NamedKey},
+    layout::wrap_width,
     rich::{Decoration, Span},
     scene::{Color, Rect},
     shaper::{self, Shaper, SpanRun, TextStyle, VisualLine},
@@ -53,9 +54,6 @@ use crate::{
 const BLINK: Duration = Duration::from_millis(530);
 /// Room after the text so the caret at the end is not clipped.
 const CARET_ROOM: f32 = 2.;
-/// What layout adds to an element's width before wrapping its text, so that a line that fits exactly
-/// does not wrap on rounding.
-const WRAP_SLACK: f32 = 0.5;
 /// How wide, as a share of the font size, a selected line break is drawn at the end of its line.
 const NEWLINE_WIDTH: f32 = 0.3;
 /// How far the background of a mark reaches past its text on the left and right.
@@ -887,7 +885,7 @@ impl TextInput {
     /// knows it; before the first one lines break only at line breaks.
     fn sync_wrap(&self, cx: &Cx) {
         if self.is_multiline() {
-            let width = cx.viewport(self.scroll_id()).map(|(w, _)| w + WRAP_SLACK);
+            let width = cx.exact_width(self.scroll_id()).map(wrap_width);
             self.wrap.set(width);
         }
     }
@@ -1225,10 +1223,7 @@ pub fn text_input<S: 'static>(
         // another (the first frame, a resize), the host draws one more frame so the overlays below
         // catch up.
         input.sync_wrap(cx);
-        cx.built_against_width(
-            crate::element::ElementId::new(id),
-            cx.viewport(id).map(|(w, _)| w),
-        );
+        cx.built_against_width(crate::element::ElementId::new(id), cx.exact_width(id));
     }
     let shown = input.shown();
     let (caret_x, caret_y) = input.caret_point(cx.shaper);
@@ -2261,7 +2256,7 @@ mod tests {
         }
 
         fn lines_at(text: &str, width: f32) -> Vec<VisualLine> {
-            Shaper::new().visual_lines(text, 16., Some(width + 0.5))
+            Shaper::new().visual_lines(text, 16., Some(wrap_width(width)))
         }
 
         fn selection_quads(h: &TestHost<Area>) -> Vec<Rect> {
@@ -2478,6 +2473,22 @@ mod tests {
             let t = h.scene().texts().find(|t| t.content == KOREAN).unwrap();
             assert_eq!(t.wrap_width, Some(200.5));
             assert_eq!(field_height(&h), 66., "three lines");
+        }
+
+        #[test]
+        fn a_field_between_whole_pixels_wraps_its_caret_lines_like_its_text() {
+            for step in 0..60 {
+                let mut h = new_area(KOREAN, None);
+                h.state_mut().fluid = true;
+                h.resize((200. + step as f32 * 0.7, 400.));
+                h.frame();
+                h.frame();
+                let t = h.scene().texts().next().unwrap();
+                let (drawn, content) = (t.wrap_width, t.content.clone());
+                assert_eq!(input(&h).wrap.get(), drawn, "step {step}");
+                let (_, tall) = Shaper::new().wrapped_size(&content, 16., drawn.unwrap());
+                assert_eq!(field_height(&h), tall, "step {step}");
+            }
         }
 
         #[test]
@@ -2922,7 +2933,7 @@ mod tests {
         #[test]
         fn a_mark_that_wraps_has_a_background_on_each_line() {
             let text = "가나다라마바사아자차카타파하거너더러머버서어저처";
-            let lines = Shaper::new().visual_lines(text, 16., Some(200. + WRAP_SLACK));
+            let lines = Shaper::new().visual_lines(text, 16., Some(wrap_width(200.)));
             assert_eq!(lines.len(), 2);
             let split = lines[1].start;
             let h = field(text, true, Some(split - 6..split + 3));
