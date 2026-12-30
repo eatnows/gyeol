@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.2](https://github.com/eatnows/gyeol/compare/v0.11.1...v0.11.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* give Korean text the lines it was measured with in any font ([2478756](https://github.com/eatnows/gyeol/commit/2478756e9a059b095448caa79032cff0ef212b62))
+* keep the spaces a line has room for where cosmic-text does not break ([ef5b3b5](https://github.com/eatnows/gyeol/commit/ef5b3b572736fcaada85c3dfead696349a454063))
+* **text:** empty the glyph atlas into a fresh texture ([a61db2e](https://github.com/eatnows/gyeol/commit/a61db2ec82f86f9bc7e676df2592cd258c36da3d))
+* **text:** keep drawing new glyphs once the glyph atlas fills up ([4f4f30f](https://github.com/eatnows/gyeol/commit/4f4f30f94b97ecd4375ac9c6eeee0f517ad5a231))
+* wrap spaced Korean text between words, not between syllables ([7c1a524](https://github.com/eatnows/gyeol/commit/7c1a52443496d76a49b6e397bef0852c6e43d43a))
+
 ## [0.11.1](https://github.com/eatnows/gyeol/compare/v0.11.0...v0.11.1) (2026-12-30)
 
 
