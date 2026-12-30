@@ -1158,9 +1158,10 @@ impl<S> Element<S> {
         self
     }
 
-    /// Makes the element a Tab / Shift+Tab stop, in tree order. While it has focus, Enter and Space
-    /// call its [`Element::on_click`]. Clicking it focuses it without showing [`Element::focus_visible`];
-    /// clicking anything else clears focus. Focus is remembered by [`Element::id`] (without one, by the
+    /// Makes the element a Tab / Shift+Tab stop, in tree order. While it has focus that Tab moved there,
+    /// Enter and Space call its [`Element::on_click`]. Clicking it only makes Tab continue from it: it
+    /// does not show [`Element::focus_visible`], and Enter and Space do not press it again. Clicking
+    /// anything else clears focus. Focus is remembered by [`Element::id`] (without one, by the
     /// element's position among the focusable ones), so give stops ids when the tree changes. Key events
     /// still reach [`View::event`](crate::View::event), so an app that also has text fields decides
     /// for itself who owns Tab.

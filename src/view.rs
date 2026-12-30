@@ -419,7 +419,9 @@ impl<S: View> Host<S> {
             Event::KeyDown {
                 key, repeat: false, ..
             } if matches!(key, Key::Named(NamedKey::Enter)) || key == Key::Char(" ".into()) => {
-                if let Some(handler) = self.focus.and_then(|f| laid.focus_click(f)) {
+                // A button the mouse focused shows no ring, so a key must not press it again unseen.
+                let focus = self.focus.filter(|_| self.focus_visible);
+                if let Some(handler) = focus.and_then(|f| laid.focus_click(f)) {
                     handler(&mut self.state, cx);
                 }
             }
