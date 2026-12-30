@@ -2492,6 +2492,20 @@ mod tests {
         }
 
         #[test]
+        fn a_resize_smaller_than_a_pixel_draws_the_field_again_at_its_new_width() {
+            let mut h = new_area(KOREAN, None);
+            h.state_mut().fluid = true;
+            h.resize((240., 400.));
+            h.advance(Duration::from_millis(1));
+            assert_eq!(input(&h).wrap.get(), Some(wrap_width(200.)));
+            h.resize((240.4, 400.));
+            h.advance(Duration::from_millis(1));
+            let drawn = h.scene().texts().next().unwrap().wrap_width;
+            assert!(drawn > Some(wrap_width(200.)));
+            assert_eq!(input(&h).wrap.get(), drawn);
+        }
+
+        #[test]
         fn clicks_land_on_the_wrapped_line_they_hit() {
             let mut h = area(KOREAN, None);
             let lines = lines_of(KOREAN);

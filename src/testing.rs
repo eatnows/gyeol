@@ -419,10 +419,9 @@ impl<S: View> TestHost<S> {
             let all: Vec<&str> = self.scene.texts().map(|t| t.content.as_str()).collect();
             panic!("no text {content:?} on screen; there is {all:?}");
         };
-        let (w, h) = (
-            self.shaper.width(&t.content, t.style),
-            Shaper::line_height(t.style.size),
-        );
+        let (w, h) = self
+            .shaper
+            .measure(&t.content, &t.spans, t.style, t.wrap_width);
         (t.origin.0 + w / 2., t.origin.1 + h / 2.)
     }
 
@@ -2158,6 +2157,16 @@ mod wrap_tests {
         assert!(b.h >= one_line * 3., "several lines: {}", b.h);
         let t = h.scene().texts().next().unwrap();
         assert!(t.wrap_width.is_some_and(|w| w <= 200.6));
+    }
+
+    #[test]
+    fn the_center_of_a_wrapped_text_is_inside_it() {
+        let after_a_break: &str = format!("Hi\n{LONG}").leak();
+        for text in [LONG, after_a_break] {
+            let mut h = TestHost::new(Bubble(text, true), (400., 400.));
+            let (b, center) = (bubble(&h), h.text_center(text));
+            assert!(b.contains(center), "{center:?} in {b:?}");
+        }
     }
 
     #[test]

@@ -64,6 +64,12 @@ impl TextLeaf {
             shaper.rich_width(&self.spans, self.style)
         }
     }
+
+    fn first_line_width(&self, shaper: &mut Shaper) -> f32 {
+        let (buffer, _) =
+            shaper.buffer_and_fonts_wrapped(&self.content, &self.spans, self.style, None);
+        buffer.layout_runs().next().map_or(0., |run| run.line_w)
+    }
 }
 
 /// What turns, scales and shifts an element: `[rotation in degrees, scale, translate x, translate y]`.
@@ -503,10 +509,19 @@ pub(crate) fn layout_and_paint_at<S>(
                         } else {
                             shaper.rich_wrapped_size(&leaf.spans, leaf.style, wrap)
                         };
-                        // Not wider than offered, or the box would be given the slack a second time.
+                        // The slack is for wrapping only: the box is not wider than offered.
                         (w.min(limit), h)
                     }
-                    None => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
+                    None => {
+                        // Flexbox does not shrink an item below its min-content width. A longer later
+                        // line can wrap, so it must not keep the text from shrinking: the first does.
+                        let w = if input.available_space.width == AvailableSpace::MinContent {
+                            leaf.first_line_width(shaper)
+                        } else {
+                            leaf.width(shaper)
+                        };
+                        (w, Shaper::line_height(leaf.style.size))
+                    }
                 }
             }
             Some(leaf) => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
@@ -1909,18 +1924,78 @@ mod tests {
         let mut shaper = Shaper::new();
         for step in 0..400 {
             let max = 60. + step as f32 * 0.7;
-            let bubble = div()
-                .row()
-                .child(div().max_w(max).child(text(content).wrap_text()));
+            let bubble = div().row().child(
+                div()
+                    .max_w(max)
+                    .items(Align::Start)
+                    .child(text(content).wrap_text()),
+            );
             let (laid, scene) = lay(div().child(bubble), &mut shaper);
             let bounds = laid.nodes[3].bounds;
             let wrap = scene.texts().next().unwrap().wrap_width.unwrap();
-            assert!(bounds.w <= max.ceil(), "{} in {max}", bounds.w);
+            let width = laid.nodes[3].exact_width;
+            assert!(width <= max + 0.001, "{width} in {max}");
             assert_eq!(
                 bounds.h,
                 shaper.wrapped_size(content, 14., wrap).1,
                 "at most {max} wide"
             );
+        }
+    }
+
+    #[test]
+    fn a_longer_later_line_widens_the_box_instead_of_wrapping() {
+        let mut shaper = Shaper::new();
+        let long = shaper.width("a much longer line", 14.);
+        let root = div().child(
+            div()
+                .row()
+                .child(text("short\na much longer line").wrap_text()),
+        );
+        let (laid, _) = lay(root, &mut shaper);
+        let (_, _, w, h) = b(&laid, 2);
+        assert!((w - long).abs() <= 1., "{w} for a line of {long}");
+        assert_eq!(h, 2. * Shaper::line_height(14.));
+    }
+
+    #[test]
+    fn a_longer_later_line_still_wraps_where_there_is_no_room_for_it() {
+        let content = "Hi\na much longer line that goes on and on past the edge of the box";
+        let mut shaper = Shaper::new();
+        let (_, whole) = shaper.wrapped_size(content, 14., 1000.);
+        let icon = || div().w(20.).h(20.);
+        let nested = div().grow().child(text(content).wrap_text());
+        for (child, at) in [(nested, 4), (text(content).wrap_text().shrink(), 3)] {
+            let root = div().child(div().w(200.).row().child(icon()).child(child));
+            let (laid, _) = lay(root, &mut shaper);
+            let (x, _, w, h) = b(&laid, at);
+            assert!(x + w <= 200., "{w} wide at {x}");
+            assert!(w > 150. && h > whole, "it uses the room: {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_span_is_clicked_where_it_is_drawn_between_whole_pixels_too() {
+        use crate::{element::rich_text, rich::Span};
+        let spans = [
+            Span::new("The quick brown fox 다람쥐 헌 "),
+            Span::new("쳇바퀴에").id(7),
+            Span::new(" jumps over it"),
+        ];
+        let mut shaper = Shaper::new();
+        for step in 0..400 {
+            let width = 60. + step as f32 * 0.7;
+            let rich = rich_text(spans.clone())
+                .wrap_text()
+                .on_span_click(|_: &mut (), _, _| {});
+            let root = div().child(div().w(width).child(rich));
+            let (laid, scene) = lay(root, &mut shaper);
+            let wrap = scene.texts().next().unwrap().wrap_width;
+            for run in shaper.span_runs(&spans, 14., wrap) {
+                let at = (run.rect.x + run.rect.w / 2., run.rect.y + run.rect.h / 2.);
+                let hit = laid.span_at(at, &mut shaper).map(|(_, span, _)| span);
+                assert_eq!(hit, (run.span == 1).then_some(1), "{width} wide, {run:?}");
+            }
         }
     }
 
