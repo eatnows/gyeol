@@ -41,6 +41,13 @@ const THUMB_MIN: f32 = 24.;
 /// Scroll positions of the elements that scroll, kept across frames.
 pub(crate) type ScrollStore = HashMap<ElementId, (f32, f32)>;
 
+/// The width text wraps at in a box laid out `width` wide: a hair more, so a line measured to exactly
+/// that width is not pushed over by rounding. Measuring, drawing and hit testing must all wrap here,
+/// with the box's width from before layout rounds it to whole pixels, or they disagree on the lines.
+pub(crate) fn wrap_width(width: f32) -> f32 {
+    width + 0.5
+}
+
 struct TextLeaf {
     content: String,
     /// Runs of a rich text (empty for plain text); `content` is their texts joined.
@@ -149,6 +156,9 @@ pub(crate) struct Node<S> {
     on_span_click: Option<SpanHandler<S>>,
     tooltip: Option<String>,
     text_wrap: bool,
+    /// The width layout gave the element before rounding it to whole pixels; `bounds` has the rounded
+    /// one.
+    exact_width: f32,
     paths: Vec<Path>,
     /// A vector icon and the tint it inherited.
     icon: Option<(std::sync::Arc<crate::icon::IconData>, Color)>,
@@ -261,7 +271,7 @@ impl<S> Laid<S> {
         let (_, style, _) = node.text.as_ref()?;
         let at = node.transform.unapply(pos);
         let local = (at.0 - node.bounds.x, at.1 - node.bounds.y);
-        let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
+        let wrap = node.text_wrap.then(|| wrap_width(node.exact_width));
         shaper
             .span_runs(&node.spans, *style, wrap)
             .into_iter()
@@ -360,6 +370,14 @@ impl<S> Laid<S> {
             .iter()
             .find(|n| n.id == Some(id))
             .map(|n| ((n.bounds.w, n.bounds.h), n.scroll_max))
+    }
+
+    /// The width of the container `id` in this frame, before layout rounded it to whole pixels.
+    pub fn exact_width(&self, id: ElementId) -> Option<f32> {
+        self.nodes
+            .iter()
+            .find(|n| n.id == Some(id))
+            .map(|n| n.exact_width)
     }
 
     /// Scrolls whatever is under `pos` by `delta` logical pixels (positive scrolls towards the start).
@@ -478,10 +496,16 @@ pub(crate) fn layout_and_paint_at<S>(
                         _ => None,
                     });
                 match limit {
-                    Some(limit) if leaf.spans.is_empty() => {
-                        shaper.wrapped_size(&leaf.content, leaf.style, limit)
+                    Some(limit) => {
+                        let wrap = wrap_width(limit);
+                        let (w, h) = if leaf.spans.is_empty() {
+                            shaper.wrapped_size(&leaf.content, leaf.style, wrap)
+                        } else {
+                            shaper.rich_wrapped_size(&leaf.spans, leaf.style, wrap)
+                        };
+                        // Not wider than offered, or the box would be given the slack a second time.
+                        (w.min(limit), h)
                     }
-                    Some(limit) => shaper.rich_wrapped_size(&leaf.spans, leaf.style, limit),
                     None => (leaf.width(shaper), Shaper::line_height(leaf.style.size)),
                 }
             }
@@ -497,6 +521,7 @@ pub(crate) fn layout_and_paint_at<S>(
     // Absolute positions. A node's layout is relative to its parent, whose content may be scrolled.
     for i in 0..nodes.len() {
         let layout = tree.layout(nodes[i].taffy_id).expect("node exists");
+        nodes[i].exact_width = tree.unrounded_layout(nodes[i].taffy_id).size.width;
         let (origin, parent_clip) = nodes[i].parent.map_or(((0., 0.), None), |p| {
             (nodes[p].content_origin, nodes[p].child_clip)
         });
@@ -737,9 +762,7 @@ pub(crate) fn layout_and_paint_at<S>(
             scene.push_quad(quad);
         }
         if let Some((content, size, color)) = &node.text {
-            // Wrap at the laid-out width, plus a hair so a line measured to exactly that width is not
-            // pushed over by rounding.
-            let wrap = node.text_wrap.then_some(node.bounds.w + 0.5);
+            let wrap = node.text_wrap.then(|| wrap_width(node.exact_width));
             let base = text_color(i, *color).saturated(s).faded(fade[i]);
             let origin = (node.bounds.x, node.bounds.y);
             if node.spans.is_empty() {
@@ -965,6 +988,7 @@ fn build<S>(
         on_span_click: None,
         tooltip,
         text_wrap: false,
+        exact_width: 0.,
         paths: Vec::new(),
         icon: None,
         image: None,
@@ -1840,6 +1864,64 @@ mod tests {
             "it wrapped: {rich_h} {plain_h}"
         );
         assert_eq!(rich_h, plain_h);
+    }
+
+    /// Lays `child` out in a `width` wide box at `x`: the box the text got, and the text as drawn.
+    fn wrapped_in(child: Element<()>, (x, width): (f32, f32), shaper: &mut Shaper) -> (Rect, Text) {
+        let root = div().child(div().absolute().left(x).top(0.).w(width).child(child));
+        let (laid, scene) = lay(root, shaper);
+        (laid.nodes[2].bounds, scene.texts().next().unwrap().clone())
+    }
+
+    #[test]
+    fn wrapped_text_is_as_tall_as_the_lines_it_is_drawn_in() {
+        use crate::{element::rich_text, rich::Span};
+        let content = "The quick brown fox 다람쥐 헌 쳇바퀴에 jumps";
+        let spans = [
+            Span::new("The quick brown "),
+            Span::new("fox 다람쥐 헌").bold(),
+            Span::new(" 쳇바퀴에 jumps"),
+        ];
+        let mut shaper = Shaper::new();
+        // Widths and positions between whole pixels too: layout rounds the box but not what it measured.
+        for x in [0., 0.3, 0.5, 0.8] {
+            for step in 0..400 {
+                let width = 60. + step as f32 * 0.7;
+                let (bounds, drawn) =
+                    wrapped_in(text(content).wrap_text(), (x, width), &mut shaper);
+                let lines = shaper.wrapped_size(content, 14., drawn.wrap_width.unwrap());
+                assert_eq!(bounds.h, lines.1, "{width} wide at {x}");
+
+                let (bounds, drawn) = wrapped_in(
+                    rich_text(spans.clone()).wrap_text(),
+                    (x, width),
+                    &mut shaper,
+                );
+                let lines = shaper.rich_wrapped_size(&spans, 14., drawn.wrap_width.unwrap());
+                assert_eq!(bounds.h, lines.1, "rich, {width} wide at {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_that_shrinks_to_its_wrapped_text_keeps_the_lines_it_measured() {
+        let content = "The quick brown fox 다람쥐 헌 쳇바퀴에 jumps";
+        let mut shaper = Shaper::new();
+        for step in 0..400 {
+            let max = 60. + step as f32 * 0.7;
+            let bubble = div()
+                .row()
+                .child(div().max_w(max).child(text(content).wrap_text()));
+            let (laid, scene) = lay(div().child(bubble), &mut shaper);
+            let bounds = laid.nodes[3].bounds;
+            let wrap = scene.texts().next().unwrap().wrap_width.unwrap();
+            assert!(bounds.w <= max.ceil(), "{} in {max}", bounds.w);
+            assert_eq!(
+                bounds.h,
+                shaper.wrapped_size(content, 14., wrap).1,
+                "at most {max} wide"
+            );
+        }
     }
 
     #[test]

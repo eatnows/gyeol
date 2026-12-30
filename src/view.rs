@@ -104,6 +104,7 @@ impl<S: View> Host<S> {
                     ScrollInfo {
                         offset: self.scroll_offset(id),
                         viewport: (viewport.w, viewport.h),
+                        exact_width: laid.exact_width(id).unwrap_or(viewport.w),
                         max: laid.scroll_limits(id).map_or((0., 0.), |(_, max)| max),
                         origin: (viewport.x, viewport.y),
                     },
@@ -247,7 +248,7 @@ impl<S: View> App for Host<S> {
         // A view built against the width a container had in the previous layout is out of date when this
         // layout gave it another one (the first frame, a resize): draw once more with the new width.
         for (id, width) in std::mem::take(&mut cx.built_widths) {
-            let now = laid.scroll_limits(id).map(|(viewport, _)| viewport.0);
+            let now = laid.exact_width(id);
             let changed = match (now, width) {
                 (Some(now), Some(then)) => (now - then).abs() > 0.01,
                 (None, None) => false,

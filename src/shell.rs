@@ -274,6 +274,13 @@ impl<'a> Cx<'a> {
             .map(|i| i.viewport)
     }
 
+    /// The width of [`Cx::viewport`] before layout rounded it to whole pixels.
+    pub(crate) fn exact_width(&self, id: impl std::hash::Hash) -> Option<f32> {
+        self.scroll_info
+            .get(&crate::element::ElementId::new(id))
+            .map(|i| i.exact_width)
+    }
+
     /// Where the scroll container `id` was in the window in the latest frame (position and size).
     pub fn bounds(&self, id: impl std::hash::Hash) -> Option<Rect> {
         self.scroll_info
@@ -312,7 +319,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Notes that this frame's view was built for the container `id` being `width` wide (what
-    /// [`Cx::viewport`] reported, `None` before its first layout), so that the host draws another frame
+    /// [`Cx::exact_width`] reported, `None` before its first layout), so that the host draws another frame
     /// when the new layout turns out different.
     pub(crate) fn built_against_width(
         &mut self,

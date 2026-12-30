@@ -14,6 +14,8 @@ const OVERSCAN: usize = 2;
 pub(crate) struct ScrollInfo {
     pub offset: (f32, f32),
     pub viewport: (f32, f32),
+    /// The viewport's width before layout rounded it to whole pixels: what its text wraps at.
+    pub exact_width: f32,
     /// The furthest offsets the content allows (zero on an axis that does not overflow).
     pub max: (f32, f32),
     /// The container's top-left in the window.
