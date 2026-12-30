@@ -370,12 +370,12 @@ impl Shaper {
         style: impl Into<TextStyle>,
         max_width: f32,
     ) -> (f32, f32) {
-        self.measure_wrapped(text, &[], style.into(), max_width)
+        self.measure(text, &[], style.into(), Some(max_width))
     }
 
-    /// The width of `text` laid out on one line.
+    /// The width of `text` without wrapping: that of its longest line when it has line breaks.
     pub fn width(&mut self, text: &str, style: impl Into<TextStyle>) -> f32 {
-        self.measure_width(text, &[], style.into())
+        self.measure(text, &[], style.into(), None).0
     }
 
     /// Like [`Shaper::wrapped_size`], for the spans of a [`rich_text`](crate::rich_text).
@@ -385,12 +385,18 @@ impl Shaper {
         style: impl Into<TextStyle>,
         max_width: f32,
     ) -> (f32, f32) {
-        self.measure_wrapped(&crate::rich::concat(spans), spans, style.into(), max_width)
+        self.measure(
+            &crate::rich::concat(spans),
+            spans,
+            style.into(),
+            Some(max_width),
+        )
     }
 
     /// Like [`Shaper::width`], for the spans of a [`rich_text`](crate::rich_text).
     pub fn rich_width(&mut self, spans: &[Span], style: impl Into<TextStyle>) -> f32 {
-        self.measure_width(&crate::rich::concat(spans), spans, style.into())
+        self.measure(&crate::rich::concat(spans), spans, style.into(), None)
+            .0
     }
 
     /// Where each span lands, line by line, when `spans` are laid out wrapped at `wrap` (none: on one
@@ -425,25 +431,22 @@ impl Shaper {
         runs
     }
 
-    fn measure_wrapped(
+    /// The longest line and the height of all lines of `text` (or `spans`, whose text is `text`) as it
+    /// is drawn: wrapped at `wrap` (none: only at line breaks).
+    pub(crate) fn measure(
         &mut self,
         text: &str,
         spans: &[Span],
         style: TextStyle,
-        max_width: f32,
+        wrap: Option<f32>,
     ) -> (f32, f32) {
-        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, Some(max_width));
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, wrap);
         let (mut width, mut lines) = (0f32, 0usize);
         for run in buffer.layout_runs() {
             width = width.max(run.line_w);
             lines += 1;
         }
         (width, lines.max(1) as f32 * Self::line_height(style.size))
-    }
-
-    fn measure_width(&mut self, text: &str, spans: &[Span], style: TextStyle) -> f32 {
-        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, None);
-        buffer.layout_runs().next().map_or(0., |run| run.line_w)
     }
 
     /// The x offset of the caret before the character at byte index `byte` (clamped to the text).
@@ -736,6 +739,26 @@ mod tests {
         assert_eq!(shaper.width("", 16.), 0.);
         assert_eq!(shaper.caret_x("", 16., 0), 0.);
         assert_eq!(shaper.hit("", 16., 10.), 0);
+    }
+
+    #[test]
+    fn the_width_of_text_with_line_breaks_is_its_longest_line() {
+        let mut shaper = Shaper::new();
+        let long = shaper.width("a much longer line", 16.);
+        for text in [
+            "short\na much longer line",
+            "a much longer line\nshort",
+            "short\r\na much longer line\r\n",
+            "short\n\na much longer line\n",
+            "\na much longer line",
+        ] {
+            assert_eq!(shaper.width(text, 16.), long, "{text:?}");
+            let half = text.len() / 2;
+            let spans = [Span::new(&text[..half]), Span::new(&text[half..])];
+            assert_eq!(shaper.rich_width(&spans, 16.), long, "rich {text:?}");
+        }
+        assert_eq!(shaper.width("\n", 16.), 0.);
+        assert_eq!(shaper.rich_width(&[], 16.), 0.);
     }
 
     #[test]
