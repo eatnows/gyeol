@@ -730,6 +730,43 @@ mod tests {
         assert_eq!(host.state().clicked, [8, 8]);
     }
 
+    struct KoreanLink {
+        clicked: Vec<u64>,
+    }
+
+    fn korean_link_spans() -> Vec<crate::Span> {
+        vec![
+            crate::Span::new("저장하지 않은 내용은 "),
+            crate::Span::new("자세히알아보기").id(9),
+        ]
+    }
+
+    impl View for KoreanLink {
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            let rich = crate::rich_text(korean_link_spans())
+                .text_size(16.)
+                .wrap_text()
+                .on_span_click(|s: &mut KoreanLink, _, id| s.clicked.push(id));
+            div().child(div().w(170.).child(rich))
+        }
+    }
+
+    #[test]
+    fn a_korean_link_that_moved_down_whole_is_clicked_where_it_is_drawn() {
+        let mut host = TestHost::new(
+            KoreanLink {
+                clicked: Vec::new(),
+            },
+            (400., 300.),
+        );
+        let runs = Shaper::new().span_runs(&korean_link_spans(), 16., Some(170.5));
+        let link: Vec<_> = runs.iter().filter(|r| r.span == 1).collect();
+        assert_eq!(link.len(), 1, "not broken in two: {runs:?}");
+        assert_eq!(link[0].rect.x, 0.);
+        host.click((2., link[0].rect.y + link[0].rect.h / 2.));
+        assert_eq!(host.state().clicked, [9]);
+    }
+
     /// Two separate runs with the same id, an empty run, and a plain gap between: `[a][gap][]b`.
     struct SameId {
         clicked: Vec<u64>,
