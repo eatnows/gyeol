@@ -173,7 +173,7 @@ fn words_at_spaces(text: &str, words: &[ShapeWord]) -> (Vec<ShapeWord>, Vec<usiz
     let (mut split, mut glued) = (Vec::new(), Vec::new());
     for word in words {
         let is_space = |g: &ShapeGlyph| &text[g.start..g.end] == " ";
-        for glyphs in word.glyphs.chunk_by(|a, b| is_space(a) == is_space(b)) {
+        for glyphs in word.glyphs.chunk_by(|a, b| !is_space(a) && !is_space(b)) {
             let blank = is_space(&glyphs[0]);
             if blank && !word.blank {
                 glued.push(glyphs[glyphs.len() - 1].end);
@@ -322,15 +322,21 @@ impl ShapedText {
                 let height = line.line_height_opt.unwrap_or(line_height);
                 let line_top = top;
                 top += height;
-                // Where cosmic-text puts it.
-                let own = (height - (line.max_ascent + line.max_descent)) / 2. + line.max_ascent;
+                let line_y = match self.baseline {
+                    Some(baseline) => line_top + baseline,
+                    // Where cosmic-text puts it.
+                    None => {
+                        let glyphs = line.max_ascent + line.max_descent;
+                        line_top + (height - glyphs) / 2. + line.max_ascent
+                    }
+                };
                 LayoutRun {
                     line_i,
                     text: paragraph.text(),
                     rtl: paragraph.shape_opt().is_some_and(|shape| shape.rtl),
                     glyphs: &line.glyphs,
                     decorations: &line.decorations,
-                    line_y: line_top + self.baseline.unwrap_or(own),
+                    line_y,
                     line_top,
                     line_height: height,
                     line_w: line.w,
@@ -1490,29 +1496,37 @@ mod tests {
         assert_eq!(lines[1..].concat(), "가나다라마바사아자차카타파하");
     }
 
+    /// How wide `bytes` of `text` are in their paragraph: alone they can be kerned otherwise.
+    fn width_in_place(paragraph: &VisualLine, bytes: std::ops::Range<usize>) -> f32 {
+        let glyphs = paragraph.glyphs.iter();
+        glyphs.filter(|g| bytes.contains(&g.0)).map(|g| g.3).sum()
+    }
+
     #[test]
     fn no_korean_word_that_fits_a_line_is_ever_broken_in_two() {
         let mut shaper = Shaper::new();
-        for text in korean_texts().iter().map(String::as_str).chain([SPACED]) {
-            for width in 40..420 {
-                let width = width as f32 + 0.5;
-                let lines = shaper.visual_lines(text, 14., Some(width));
-                for (start, word) in words(text).filter(|(_, w)| is_korean(w)) {
-                    let end = start + word.len();
-                    assert!(
-                        shaper.width(word, 14.) > width - 0.01
-                            || lines.iter().any(|l| l.start <= start && end <= l.end),
-                        "{word:?} is broken at {width}: {:?}",
-                        line_texts(&mut shaper, text, width)
-                    );
+        for style in fonts() {
+            for text in korean_texts().iter().map(String::as_str).chain([SPACED]) {
+                let paragraph = shaper.visual_lines(text, style, None).remove(0);
+                for width in (40..420).step_by(3) {
+                    let width = width as f32 + 0.5;
+                    let lines = shaper.visual_lines(text, style, Some(width));
+                    for (start, word) in words(text).filter(|(_, w)| is_korean(w)) {
+                        let end = start + word.len();
+                        assert!(
+                            width_in_place(&paragraph, start..end) > width - 0.01
+                                || lines.iter().any(|l| l.start <= start && end <= l.end),
+                            "{word:?} is broken at {width}, {style:?}: {lines:?}"
+                        );
+                    }
+                    // Every visible character is on exactly one line, in order.
+                    let mut at = 0;
+                    for l in &lines {
+                        assert!(l.start >= at && text[at..l.start].trim().is_empty());
+                        at = l.end;
+                    }
+                    assert!(text[at..].trim().is_empty(), "{text:?} at {width}");
                 }
-                // Every visible character is on exactly one line, in order.
-                let mut at = 0;
-                for l in &lines {
-                    assert!(l.start >= at && text[at..l.start].trim().is_empty());
-                    at = l.end;
-                }
-                assert!(text[at..].trim().is_empty(), "{text:?} at {width}");
             }
         }
     }
@@ -1520,20 +1534,23 @@ mod tests {
     #[test]
     fn a_korean_word_moves_down_only_when_it_does_not_fit() {
         let mut shaper = Shaper::new();
-        for text in korean_texts() {
-            for width in 40..420 {
-                let width = width as f32 + 0.5;
-                let lines = shaper.visual_lines(&text, 14., Some(width));
-                for pair in lines.windows(2) {
-                    let next = words(&text).find(|&(start, _)| start == pair[1].start);
-                    let Some((start, word)) = next.filter(|(_, w)| is_korean(w)) else {
-                        continue;
-                    };
-                    let joined = &text[pair[0].start..start + word.len()];
-                    assert!(
-                        shaper.width(joined, 14.) > width - 0.01,
-                        "{word:?} had room at {width}"
-                    );
+        for style in fonts() {
+            for text in korean_texts() {
+                let paragraph = shaper.visual_lines(&text, style, None).remove(0);
+                for width in (40..420).step_by(3) {
+                    let width = width as f32 + 0.5;
+                    let lines = shaper.visual_lines(&text, style, Some(width));
+                    for pair in lines.windows(2) {
+                        let next = words(&text).find(|&(start, _)| start == pair[1].start);
+                        let Some((start, word)) = next.filter(|(_, w)| is_korean(w)) else {
+                            continue;
+                        };
+                        let joined = pair[0].start..start + word.len();
+                        assert!(
+                            width_in_place(&paragraph, joined) > width - 0.01,
+                            "{word:?} had room at {width}, {style:?}"
+                        );
+                    }
                 }
             }
         }
@@ -1616,6 +1633,21 @@ mod tests {
         let lines = shaper.visual_lines(text, 14., Some(width));
         assert!(lines.iter().all(|l| l.width <= width), "{lines:?}");
         assert_eq!(&text[lines.last().unwrap().start..], ".다");
+    }
+
+    #[test]
+    fn spaces_the_line_above_has_room_for_stay_on_it() {
+        let mut shaper = Shaper::new();
+        // Before a word that cosmic-text breaks at, and one that it does not.
+        for text in ["값은    나다", "값은    /tmp"] {
+            for style in fonts() {
+                let paragraph = shaper.visual_lines(text, style, None).remove(0);
+                let width = width_in_place(&paragraph, 0..9) + 0.1;
+                let lines = shaper.visual_lines(text, style, Some(width));
+                assert_eq!(&text[lines[0].start..lines[0].end], "값은   ", "{style:?}");
+                assert_eq!(lines[1].start, 10);
+            }
+        }
     }
 
     #[test]
