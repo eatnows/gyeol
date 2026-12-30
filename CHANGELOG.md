@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.1](https://github.com/eatnows/gyeol/compare/v0.11.0...v0.11.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **text:** make room for every line of unwrapped text ([9c9a876](https://github.com/eatnows/gyeol/commit/9c9a876b21d22d50b75f167f964dc5c4192d64bc))
+* **text:** make the width of text with line breaks its longest line ([137e1af](https://github.com/eatnows/gyeol/commit/137e1af64856039e49ba6e6a2e6c08df3f8e90cb))
+* **text:** measure wrapped text at the width it is drawn at ([0c1c482](https://github.com/eatnows/gyeol/commit/0c1c482784e4816b841b1f02ff073b45ccab469f))
+
 ## [0.11.0](https://github.com/eatnows/gyeol/compare/v0.10.0...v0.11.0) (2026-12-27)
 
 
