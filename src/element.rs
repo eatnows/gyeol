@@ -414,7 +414,8 @@ pub fn div<S>() -> Element<S> {
     }
 }
 
-/// A single line of text, in the size and color inherited from its parents.
+/// Text in the size and color inherited from its parents: a single line, or one for each line break in
+/// it, unless [`Element::wrap_text`] lets it wrap.
 pub fn text<S>(content: impl Into<String>) -> Element<S> {
     Element {
         id: None,
@@ -1038,7 +1039,7 @@ impl<S> Element<S> {
     /// between characters when a single word is wider than the line (unspaced Korean and CJK break
     /// anywhere). It wraps at the width available to it (a fixed `.w()`, the parent's width when it
     /// stretches, or the parent's `max_width`) and its height grows with the line count; `\n` always
-    /// starts a new line. Off by default: text stays on one line. Has no effect on other elements.
+    /// starts a new line. Off by default: only `\n` starts a new line. Has no effect on other elements.
     pub fn wrap_text(mut self) -> Self {
         self.style.text_wrap = true;
         self
