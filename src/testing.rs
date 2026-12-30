@@ -2442,15 +2442,16 @@ mod state_tests {
     }
 
     #[test]
-    fn a_mouse_click_focuses_without_the_ring_and_clicking_elsewhere_clears_focus() {
+    fn a_mouse_click_only_moves_where_tab_continues_and_clicking_elsewhere_clears_focus() {
         let mut h = TestHost::new(Buttons::default(), (200., 200.));
         h.click((10., 40.));
         assert!(ring(&h).is_empty(), "no focus-visible after a mouse click");
         h.key(Key::Named(NamedKey::Enter), None);
+        h.key(Key::Char(" ".into()), Some(" "));
         assert_eq!(
             h.state().clicks,
-            ["b", "b"],
-            "but the clicked button has focus, so Enter clicks it too"
+            ["b"],
+            "and without the ring, Enter and Space do not press the button again"
         );
         tab(&mut h, false);
         assert_eq!(
@@ -2458,12 +2459,21 @@ mod state_tests {
             [2],
             "Tab continues from the clicked one, and now shows the ring"
         );
+        h.key(Key::Named(NamedKey::Enter), None);
+        assert_eq!(h.state().clicks, ["b", "c"], "so Enter presses that one");
+        h.click((10., 70.));
+        h.key(Key::Named(NamedKey::Enter), None);
+        assert_eq!(
+            h.state().clicks,
+            ["b", "c", "c"],
+            "until the mouse clicks it, which takes the ring away"
+        );
         h.click((10., 100.));
         assert!(ring(&h).is_empty());
         h.key(Key::Named(NamedKey::Enter), None);
         assert_eq!(
             h.state().clicks.len(),
-            2,
+            3,
             "the blank area is no button, and Enter after the blur clicks nothing"
         );
     }
