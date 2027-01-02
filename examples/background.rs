@@ -33,6 +33,7 @@ impl View for Background {
         let Some((send, every)) = self.start.take() else {
             return;
         };
+        // Started from a frame, so a window that opens covered starts it once it is first seen.
         let waker = cx.waker();
         thread::spawn(move || {
             for step in 1.. {

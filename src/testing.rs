@@ -268,22 +268,21 @@ impl<S: View> TestHost<S> {
     /// frame unless the window is hidden. Returns false, doing nothing, when nothing woke it. A thread
     /// that is still working has to be waited for, so call this until the expected result shows up.
     pub fn deliver_wake(&mut self) -> bool {
-        if !self.platform.waker.take() {
-            return false;
-        }
-        let mut cx = Cx::new(
-            &mut self.shaper,
-            self.modifiers,
-            self.size,
-            self.scale,
-            &self.platform,
-            &mut self.wake_at,
-        )
-        .with_now(self.clock);
-        self.host.woken(&mut cx);
-        self.exit |= cx.close;
-        self.frame();
-        true
+        let waker = self.platform.waker.clone();
+        waker.deliver(|| {
+            let mut cx = Cx::new(
+                &mut self.shaper,
+                self.modifiers,
+                self.size,
+                self.scale,
+                &self.platform,
+                &mut self.wake_at,
+            )
+            .with_now(self.clock);
+            self.host.woken(&mut cx);
+            self.exit |= cx.close;
+            self.frame();
+        })
     }
 
     /// Delivers a drop of `files` (as one [`Event::FilesDropped`], after a hover that ends).
@@ -388,6 +387,9 @@ impl<S: View> TestHost<S> {
     /// window is [hidden](TestHost::set_hidden).
     pub fn frame(&mut self) -> &Scene {
         if self.hidden {
+            // As the shell does on a skipped frame.
+            self.shaper.begin_frame();
+            self.shaper.end_frame();
             return &self.scene;
         }
         self.shaper.begin_frame();
@@ -2780,6 +2782,41 @@ mod wake_tests {
         drop(host);
         waker.wake_by_ref();
         std::thread::spawn(move || waker.wake()).join().unwrap();
+    }
+
+    /// Measures a new line of text every time it is woken, and asks to reveal it in a panel that the
+    /// last frame did not have.
+    struct Measures(u32, Option<Waker>);
+
+    impl View for Measures {
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            self.1 = Some(cx.waker());
+        }
+
+        fn woken(&mut self, cx: &mut Cx) {
+            self.0 += 1;
+            let style = crate::TextStyle::new(14.);
+            cx.shaper
+                .measure(&format!("line {}", self.0), &[], style, None);
+            cx.scroll_to_reveal("panel", Rect::new(0., 0., 1., self.0 as f32));
+        }
+
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div()
+        }
+    }
+
+    #[test]
+    fn nothing_piles_up_while_hidden() {
+        let mut host = TestHost::new(Measures(0, None), (200., 100.));
+        let waker = host.state().1.clone().expect("the first frame ran");
+        host.set_hidden(true);
+        for _ in 0..20 {
+            waker.wake_by_ref();
+            assert!(host.deliver_wake());
+        }
+        assert!(host.shaper.layouts() <= 1);
+        assert_eq!(host.host.queued_reveals(), 1);
     }
 
     /// A log that follows its end as lines arrive in the background.
