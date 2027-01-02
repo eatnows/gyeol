@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0](https://github.com/eatnows/gyeol/compare/v0.13.0...v0.14.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **input:** Style gains text_line_height, so a Style literal or pattern that names every field no longer compiles.
+
+### Features
+
+* **input:** set the line height of text fields and text ([a6eb25e](https://github.com/eatnows/gyeol/commit/a6eb25ee6dc8d25753ff98814e4e802ae91b590d))
+
 ## [0.13.0](https://github.com/eatnows/gyeol/compare/v0.12.0...v0.13.0) (2027-01-02)
 
 
