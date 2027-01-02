@@ -47,7 +47,7 @@ use crate::{
     layout::wrap_width,
     rich::{Decoration, Span},
     scene::{Color, Rect},
-    shaper::{self, Shaper, SpanRun, TextStyle, VisualLine},
+    shaper::{self, Font, LINE_HEIGHT, Shaper, SpanRun, TextStyle, VisualLine},
     shell::Cx,
 };
 
@@ -106,7 +106,7 @@ pub struct TextInput {
     epoch: Instant,
     revision: u64,
     /// The look the field was last drawn with; events need it to measure text.
-    style: Cell<TextStyle>,
+    style: Cell<Font>,
     ime_enabled: Cell<bool>,
     masked: bool,
     emacs_keys: bool,
@@ -139,7 +139,7 @@ impl TextInput {
             window_active: true,
             epoch: Instant::now(),
             revision: 0,
-            style: Cell::new(TextStyle::new(14.)),
+            style: Cell::new(Font::from(14.)),
             ime_enabled: Cell::new(false),
             masked: false,
             emacs_keys: true,
@@ -866,7 +866,7 @@ impl TextInput {
     fn caret_x(&self, shaper: &mut Shaper) -> f32 {
         shaper.caret_x(
             &self.shown(),
-            self.style.get(),
+            self.style.get().style,
             self.to_display(self.caret) + self.display(&self.preedit).len(),
         )
     }
@@ -962,7 +962,7 @@ impl TextInput {
     fn reveal_caret(&self, cx: &mut Cx) {
         self.sync_wrap(cx);
         let (x, y) = self.caret_point(cx.shaper);
-        let h = Shaper::line_height(self.style.get().size);
+        let h = self.style.get().height();
         cx.scroll_to_reveal(self.scroll_id(), Rect::new(x, y, CARET_ROOM, h));
     }
 
@@ -1084,6 +1084,8 @@ pub struct InputStyle {
     pub max_height: Option<f32>,
     /// A scroll thumb for a multiline field whose text is taller than [`InputStyle::max_height`].
     pub scrollbar: Option<Color>,
+    /// Line height as a multiple of the font size; see [`InputStyle::line_height`].
+    pub line_height: Option<f32>,
     marks: Vec<Mark>,
 }
 
@@ -1099,6 +1101,7 @@ impl InputStyle {
             blink: true,
             max_height: None,
             scrollbar: None,
+            line_height: None,
             marks: Vec::new(),
         }
     }
@@ -1152,6 +1155,23 @@ impl InputStyle {
     /// [`max_height`](Self::max_height).
     pub fn scrollbar(mut self, color: Color) -> Self {
         self.scrollbar = Some(color);
+        self
+    }
+
+    /// Each line is `times` the font size tall (rounded to whole pixels; 1.4 when not set), with the
+    /// text in the middle of it, as [`Element::line_height`] does for other text: with the same number,
+    /// text keeps its place when it turns into a field. An `Element::line_height` on an ancestor does not
+    /// reach the field.
+    ///
+    /// The selection fills the whole line. The caret and the composition underline keep their size and
+    /// stay with the text, inside the line. A number that is not positive and finite gives 1.4.
+    ///
+    /// ```
+    /// use gyeol::InputStyle;
+    /// let style = InputStyle::new(16.).line_height(1.9);
+    /// ```
+    pub fn line_height(mut self, times: f32) -> Self {
+        self.line_height = Some(times);
         self
     }
 
@@ -1213,9 +1233,17 @@ pub fn text_input<S: 'static>(
     cx: &mut Cx,
     field: impl Fn(&mut S) -> &mut TextInput + 'static,
 ) -> Element<S> {
-    input.style.set(style.font);
     let font = style.font;
-    let line_h = Shaper::line_height(font.size);
+    let shaping = Font {
+        style: font,
+        line_height: style.line_height,
+    };
+    input.style.set(shaping);
+    let line_h = shaping.height();
+    // The caret and the underline are sized for a line of the default height, centered on this one as
+    // the text is.
+    let text_h = Shaper::line_height(font.size);
+    let text_top = (line_h - text_h) / 2.;
     let id = input.scroll_id();
     let multi = input.is_multiline();
     if multi {
@@ -1248,7 +1276,11 @@ pub fn text_input<S: 'static>(
         if shown.is_empty() && !style.placeholder.is_empty() {
             // The placeholder wraps too, and is the only thing there is to make the field tall.
             if let Some(wrap) = input.wrap.get() {
-                height = height.max(cx.shaper.wrapped_size(&style.placeholder, font, wrap).1);
+                height = height.max(
+                    cx.shaper
+                        .measure(&style.placeholder, &[], shaping, Some(wrap))
+                        .1,
+                );
             }
         }
         div().min_h(height)
@@ -1257,6 +1289,9 @@ pub fn text_input<S: 'static>(
             .w(cx.shaper.width(&shown, font) + CARET_ROOM)
             .h(line_h)
     };
+    // Always set, and here rather than on the element returned, so that neither an ancestor nor the
+    // caller can give the text a line height that the caret does not have.
+    content = content.line_height(style.line_height.unwrap_or(LINE_HEIGHT));
     let marks = input.shown_marks(&style.marks);
     // As tall as the background of a span, so those of wrapped lines do not touch.
     let mark_h = (font.size * Decoration::default().background_height).min(line_h);
@@ -1266,7 +1301,7 @@ pub fn text_input<S: 'static>(
         Vec::new()
     } else {
         let wrap = input.wrap.get().filter(|_| multi);
-        cx.shaper.span_runs(&spans, font, wrap)
+        cx.shaper.span_runs_at(&spans, shaping, wrap)
     };
     for mark in &marks {
         for r in mark_rects(&spans, &runs, &mark.range) {
@@ -1290,7 +1325,7 @@ pub fn text_input<S: 'static>(
                 div()
                     .absolute()
                     .left(r.x)
-                    .top(r.y + line_h - 3.)
+                    .top(r.y + (text_top + text_h - 3.).min(line_h - 1.5))
                     .w(r.w.max(0.))
                     .h(1.5)
                     .bg(style.color),
@@ -1337,9 +1372,9 @@ pub fn text_input<S: 'static>(
             div()
                 .absolute()
                 .left(caret_x)
-                .top(caret_y + 2.)
+                .top(caret_y + (text_top + 2.).max(0.))
                 .w(1.5)
-                .h(line_h - 4.)
+                .h((text_h - 4.).min(line_h))
                 .bg(style.caret),
         );
     }
@@ -1375,7 +1410,9 @@ pub fn text_input<S: 'static>(
             let lines = input.lines(cx.shaper);
             shaper::hit_point(&lines, x, y)
         } else {
-            let at = cx.shaper.hit(&input.display_text(), input.style.get(), x);
+            let at = cx
+                .shaper
+                .hit(&input.display_text(), input.style.get().style, x);
             (input.from_display(at), false)
         }
     }
@@ -3239,6 +3276,293 @@ mod tests {
             assert_eq!(run(vec![]), run(vec![3..12, 20..30]));
             let plain = field(text, true, None);
             assert!(plain.scene().texts().all(|t| t.spans.is_empty()));
+        }
+    }
+
+    mod line_height {
+        use super::*;
+        use crate::{Shaper, scene::Quad};
+
+        const SELECTION: Color = Color::hex(0xff0000);
+        const INK: Color = Color::hex(0x000080);
+        const CARET: Color = Color::hex(0x00ff00);
+        const CHIP: Color = Color::hex(0x0000ff);
+        /// Behind the element around the text, so as tall as it is.
+        const BODY: Color = Color::hex(0xeeeeee);
+        /// Where the field's text starts in the window.
+        const AT: f32 = 20.;
+        /// 16 px text at 1.9.
+        const LINE: f32 = 30.;
+        const TEXT: &str = "alpha beta gamma delta epsilon 한글 줄 높이를 맞추는 긴 문장입니다\n\nzeta eta theta iota";
+
+        struct Note {
+            input: TextInput,
+            /// Show the text as a field, not as plain text.
+            editing: bool,
+            times: Option<f32>,
+            /// A line height on an element around it all.
+            around: Option<f32>,
+            max: Option<f32>,
+            placeholder: &'static str,
+            /// Mark the first two bytes.
+            mark: bool,
+            /// A line height on the element `text_input` returns.
+            outside: Option<f32>,
+        }
+
+        impl View for Note {
+            fn view(&self, cx: &mut Cx) -> Element<Note> {
+                let mut root = div().p(AT).text_size(16.);
+                if let Some(times) = self.around {
+                    root = root.line_height(times);
+                }
+                let mut body = div().w(200.).bg(BODY);
+                body = if self.editing {
+                    let mut style = InputStyle::new(16.)
+                        .blink(false)
+                        .selection(SELECTION)
+                        .caret(CARET);
+                    style.line_height = self.times;
+                    style.max_height = self.max;
+                    style.placeholder = self.placeholder.into();
+                    if self.mark {
+                        style = style.mark(0..2, INK, CHIP);
+                    }
+                    let mut field =
+                        text_input(&self.input, &style, cx, |s: &mut Note| &mut s.input);
+                    if let Some(times) = self.outside {
+                        field = field.line_height(times);
+                    }
+                    body.child(field)
+                } else {
+                    if let Some(times) = self.times {
+                        body = body.line_height(times);
+                    }
+                    body.child(crate::element::text(self.input.text()).wrap_text())
+                };
+                root.child(body)
+            }
+
+            fn event(&mut self, event: &Event, cx: &mut Cx) {
+                self.input.event(event, cx);
+            }
+        }
+
+        fn note(text: &str, multiline: bool) -> Note {
+            let mut input = TextInput::new();
+            input.set_multiline(multiline);
+            input.set_text(text);
+            input.focus();
+            Note {
+                input,
+                editing: true,
+                times: Some(1.9),
+                around: None,
+                max: None,
+                placeholder: "",
+                mark: false,
+                outside: None,
+            }
+        }
+
+        fn host(note: Note) -> TestHost<Note> {
+            let mut h = TestHost::new(note, (300., 600.));
+            h.frame();
+            h.frame();
+            h
+        }
+
+        /// The window y of each drawn line's baseline.
+        fn baselines(h: &TestHost<Note>) -> Vec<f32> {
+            let mut shaper = Shaper::new();
+            let text = h.scene().texts().next().expect("the text");
+            let (shaped, _) = shaper.buffer_and_fonts_wrapped(
+                &text.content,
+                &text.spans,
+                text.font(),
+                text.wrap_width,
+            );
+            shaped
+                .layout_runs()
+                .map(|run| text.origin.1 + run.line_y)
+                .collect()
+        }
+
+        fn caret(h: &TestHost<Note>) -> Rect {
+            let caret = h.scene().quads().find(|q| q.background == CARET);
+            caret.expect("a caret").bounds
+        }
+
+        fn press(h: &mut TestHost<Note>, key: NamedKey) {
+            h.key(Key::Named(key), None);
+        }
+
+        #[test]
+        fn a_field_keeps_every_baseline_of_plain_text_at_the_same_line_height() {
+            for times in [None, Some(1.), Some(1.9), Some(2.35)] {
+                let mut plain = note(TEXT, true);
+                (plain.editing, plain.times) = (false, times);
+                let plain = baselines(&host(plain));
+                let mut field = note(TEXT, true);
+                field.times = times;
+                assert!(plain.len() >= 5, "{} lines", plain.len());
+                assert_eq!(baselines(&host(field)), plain, "{times:?}");
+                let line = (16. * times.unwrap_or(1.4)).round();
+                for pair in plain.windows(2) {
+                    assert!((pair[1] - pair[0] - line).abs() < 0.01, "{pair:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn the_caret_selection_and_underline_follow_the_lines() {
+            let mut h = host(note("ab\ncd", true));
+            // 4 px above and below a default line of 22: the caret stays 2 px inside that.
+            assert_eq!(
+                (caret(&h).y, caret(&h).h),
+                (AT + LINE + 4. + 2., 18.),
+                "caret"
+            );
+            let ime = h.ime_cursor_area().expect("focused");
+            assert_eq!((ime.y, ime.h), (AT + LINE, LINE));
+
+            h.state_mut().input.select_all();
+            h.frame();
+            let rows: Vec<(f32, f32)> = h
+                .scene()
+                .quads()
+                .filter(|q: &&Quad| q.background == SELECTION)
+                .map(|q| (q.bounds.y, q.bounds.h))
+                .collect();
+            assert_eq!(rows, [(AT, LINE), (AT + LINE, LINE)]);
+
+            h.state_mut().input.move_end(false);
+            h.ime(Ime::Preedit {
+                text: "한".into(),
+                cursor: None,
+            });
+            // The underline is in the text color, which is not the caret's here.
+            let ink = InputStyle::new(16.).color;
+            let underline = h.scene().quads().find(|q| q.background == ink);
+            assert_eq!(
+                underline.expect("composing").bounds.y,
+                AT + LINE + 4. + 22. - 3.
+            );
+        }
+
+        fn quad(h: &TestHost<Note>, color: Color) -> Rect {
+            let quad = h.scene().quads().find(|q| q.background == color);
+            quad.expect("a quad of that color").bounds
+        }
+
+        #[test]
+        fn the_caret_and_underline_stay_inside_a_line_shorter_than_the_text() {
+            for multiline in [false, true] {
+                let mut field = note("ab", multiline);
+                field.times = Some(1.);
+                let mut h = host(field);
+                let inside = |r: Rect| r.h >= 1. && r.y >= AT && r.y + r.h <= AT + 16.;
+                assert!(inside(caret(&h)), "{:?}", caret(&h));
+                h.ime(Ime::Preedit {
+                    text: "한".into(),
+                    cursor: None,
+                });
+                let underline = quad(&h, InputStyle::new(16.).color);
+                assert!(inside(underline), "{underline:?}");
+            }
+        }
+
+        #[test]
+        fn a_mark_is_in_the_middle_of_its_tall_line() {
+            let mut field = note("ab\ncd", true);
+            field.mark = true;
+            let chip = quad(&host(field), CHIP);
+            // Rounded to whole pixels.
+            assert!(
+                (chip.y + chip.h / 2. - (AT + LINE / 2.)).abs() <= 0.5,
+                "{chip:?}"
+            );
+        }
+
+        #[test]
+        fn a_wrapped_placeholder_makes_the_field_as_tall_as_its_lines() {
+            let mut field = note("", true);
+            field.placeholder = "a placeholder long enough to wrap onto a second line";
+            assert_eq!(quad(&host(field), BODY).h, 2. * LINE);
+        }
+
+        #[test]
+        fn a_single_line_selection_fills_the_tall_line() {
+            let mut h = host(note("abc", false));
+            h.state_mut().input.select_all();
+            h.frame();
+            let selection = quad(&h, SELECTION);
+            assert_eq!((selection.y, selection.h), (AT, LINE));
+        }
+
+        #[test]
+        fn a_line_height_on_the_returned_element_does_not_part_the_text_from_the_caret() {
+            let mut field = note("ab\ncd", true);
+            field.outside = Some(2.5);
+            assert_eq!(
+                baselines(&host(field)),
+                baselines(&host(note("ab\ncd", true)))
+            );
+        }
+
+        #[test]
+        fn presses_and_arrows_move_between_tall_lines() {
+            let mut h = host(note("ab\ncd\nef", true));
+            // 5 px above the bottom of the first line, which a default line would not reach.
+            h.click((AT + 1., AT + LINE - 5.));
+            assert_eq!(h.state().input.caret(), 0);
+            h.click((AT + 1., AT + 2. * LINE + 5.));
+            assert_eq!(h.state().input.caret(), 6);
+            press(&mut h, NamedKey::ArrowUp);
+            assert_eq!(h.state().input.caret(), 3);
+            press(&mut h, NamedKey::ArrowDown);
+            assert_eq!(h.state().input.caret(), 6);
+        }
+
+        #[test]
+        fn a_capped_field_scrolls_by_tall_lines() {
+            let mut field = note("1\n2\n3\n4\n5", true);
+            field.max = Some(2. * LINE);
+            let mut h = host(field);
+            h.key(Key::Char("6".into()), Some("6"));
+            h.frame();
+            let id = h.state().input.scroll_id();
+            assert_eq!(h.scroll_offset(id).1, 3. * LINE);
+            assert_eq!(h.ime_cursor_area().expect("focused").y, AT + LINE);
+        }
+
+        #[test]
+        fn a_single_line_field_is_one_tall_line() {
+            let mut h = host(note("abc", false));
+            assert_eq!(h.ime_cursor_area().expect("focused").h, LINE);
+            let mut plain = note("abc", false);
+            plain.editing = false;
+            assert_eq!(baselines(&h), baselines(&host(plain)));
+            // Near the bottom of the line is still inside the field.
+            h.click((AT + 1., AT + LINE - 2.));
+            assert_eq!(h.state().input.caret(), 0);
+        }
+
+        #[test]
+        fn a_field_without_a_line_height_is_drawn_as_before_whatever_is_around_it() {
+            let scene = |times, around, multiline| {
+                let mut field = note(if multiline { "ab\ncd" } else { "ab" }, multiline);
+                (field.times, field.around) = (times, around);
+                let h = host(field);
+                (caret(&h), format!("{:?}", h.scene()))
+            };
+            for multiline in [false, true] {
+                let unset = scene(None, None, multiline);
+                let y = AT + if multiline { 22. } else { 0. } + 2.;
+                assert_eq!((unset.0.y, unset.0.h), (y, 18.));
+                assert_eq!(scene(Some(1.4), None, multiline), unset);
+                assert_eq!(scene(None, Some(1.9), multiline), unset);
+            }
         }
     }
 }

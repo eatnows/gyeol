@@ -176,6 +176,8 @@ pub struct Style {
     /// CSS-style weight (400 regular, 700 bold); see [`Element::text_weight`].
     pub text_weight: Option<u16>,
     pub text_italic: Option<bool>,
+    /// Line height as a multiple of the text size; see [`Element::line_height`].
+    pub text_line_height: Option<f32>,
     /// Wrap this text element into several lines at the width layout gives it; see [`Element::wrap_text`].
     pub text_wrap: bool,
     pub cursor: Cursor,
@@ -252,6 +254,7 @@ impl Default for Style {
             text_family: None,
             text_weight: None,
             text_italic: None,
+            text_line_height: None,
             text_wrap: false,
             cursor: Cursor::Default,
             rotate: 0.,
@@ -1074,6 +1077,23 @@ impl<S> Element<S> {
     /// by descendants. Variable fonts render the exact weight, others their nearest one.
     pub fn text_weight(mut self, weight: u16) -> Self {
         self.style.text_weight = Some(weight.clamp(1, 1000));
+        self
+    }
+
+    /// CSS `line-height` as a number: each line of text is `times` the text size tall (rounded to whole
+    /// pixels), with the glyphs in the middle of it. Inherited by descendants; 1.4 when never set, and for
+    /// a number that is not positive and finite.
+    ///
+    /// A [`text_input`](crate::text_input) takes
+    /// [`InputStyle::line_height`](crate::InputStyle::line_height) instead. Give both the same number and
+    /// text keeps its place when it turns into a field.
+    ///
+    /// ```
+    /// use gyeol::{Element, div, text};
+    /// let note: Element<()> = div().line_height(1.9).child(text("two\nlines").wrap_text());
+    /// ```
+    pub fn line_height(mut self, times: f32) -> Self {
+        self.style.text_line_height = Some(times);
         self
     }
 

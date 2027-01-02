@@ -54,6 +54,8 @@ impl View for Chat {
     fn view(&self, cx: &mut Cx) -> Element<Chat> {
         let style = InputStyle::new(15.)
             .color(INK)
+            // The same as the sent messages, so a message keeps its shape.
+            .line_height(1.5)
             .blink(self.blink)
             .placeholder("Message")
             .selection(ACCENT.with_alpha(0.25))
@@ -83,6 +85,7 @@ impl View for Chat {
                             .child(
                                 text(message.clone())
                                     .text_size(15.)
+                                    .line_height(1.5)
                                     .text_color(Color::hex(0xffffff))
                                     .wrap_text(),
                             )

@@ -485,7 +485,7 @@ impl<S: View> TestHost<S> {
         };
         let (w, h) = self
             .shaper
-            .measure(&t.content, &t.spans, t.style, t.wrap_width);
+            .measure(&t.content, &t.spans, t.font(), t.wrap_width);
         (t.origin.0 + w / 2., t.origin.1 + h / 2.)
     }
 
