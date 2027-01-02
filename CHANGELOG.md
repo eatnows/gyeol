@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/eatnows/gyeol/compare/v0.12.0...v0.13.0) (2027-01-02)
+
+
+### Features
+
+* wake the UI thread for background results while the window is hidden ([406bfb8](https://github.com/eatnows/gyeol/commit/406bfb8a2034066b4f0cab229b36b3eb73532bd6))
+
+
+### Bug Fixes
+
+* deliver a wake once per turn of the event loop ([d1d56fe](https://github.com/eatnows/gyeol/commit/d1d56feeb1c537cc13de7650a1b6ad58522662fc))
+
 ## [0.12.0](https://github.com/eatnows/gyeol/compare/v0.11.2...v0.12.0) (2026-12-30)
 
 
