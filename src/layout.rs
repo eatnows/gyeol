@@ -16,7 +16,7 @@ use crate::{
         BackdropBlur, Capped, Color, Gradient, MAX_GRADIENT_LAYERS, MAX_SHADOWS, Path, Quad, Rect,
         Scene, Shadow, Text, Transform,
     },
-    shaper::{Shaper, TextStyle},
+    shaper::{Font, LINE_HEIGHT, Shaper, TextStyle},
 };
 
 /// Text properties that flow down from ancestors to the text inside them.
@@ -24,6 +24,7 @@ use crate::{
 struct Inherited {
     color: Color,
     style: TextStyle,
+    line_height: Option<f32>,
 }
 
 impl Default for Inherited {
@@ -31,6 +32,7 @@ impl Default for Inherited {
         Inherited {
             color: Color::hex(0x000000),
             style: TextStyle::new(14.),
+            line_height: None,
         }
     }
 }
@@ -52,7 +54,7 @@ struct TextLeaf {
     content: String,
     /// Runs of a rich text (empty for plain text); `content` is their texts joined.
     spans: Vec<Span>,
-    style: TextStyle,
+    style: Font,
     wrap: bool,
 }
 
@@ -153,7 +155,7 @@ pub(crate) struct Node<S> {
     focusable: bool,
     /// How this element and its ancestors turn it, from layout space to the screen.
     transform: Transform,
-    text: Option<(String, TextStyle, Color)>,
+    text: Option<(String, Font, Color)>,
     /// The runs of a rich text; `text` holds their joined content.
     spans: Vec<Span>,
     on_span_click: Option<SpanHandler<S>>,
@@ -276,7 +278,7 @@ impl<S> Laid<S> {
         let local = (at.0 - node.bounds.x, at.1 - node.bounds.y);
         let wrap = node.text_wrap.then(|| wrap_width(node.exact_width));
         shaper
-            .span_runs(&node.spans, *style, wrap)
+            .span_runs_at(&node.spans, *style, wrap)
             .into_iter()
             .filter(|run| run.rect.contains(local))
             .find_map(|run| node.spans[run.span].id.map(|id| (i, run.span, id)))
@@ -773,12 +775,12 @@ pub(crate) fn layout_and_paint_at<S>(
             let base = text_color(i, *color).saturated(s).faded(fade[i]);
             let origin = (node.bounds.x, node.bounds.y);
             if node.spans.is_empty() {
-                scene.push_text(
-                    Text::new(origin, content.clone(), *size, base)
-                        .clipped(node.clip)
-                        .wrapped(wrap)
-                        .transformed(node.transform),
-                );
+                let mut text = Text::new(origin, content.clone(), size.style, base)
+                    .clipped(node.clip)
+                    .wrapped(wrap)
+                    .transformed(node.transform);
+                text.line_height = size.line_height;
+                scene.push_text(text);
             } else {
                 let tint = |c: Color| c.saturated(s).faded(fade[i]);
                 let spans = node
@@ -790,10 +792,11 @@ pub(crate) fn layout_and_paint_at<S>(
                         ..span.clone()
                     })
                     .collect();
-                let text = Text::rich(origin, spans, *size, base)
+                let mut text = Text::rich(origin, spans, size.style, base)
                     .clipped(node.clip)
                     .wrapped(wrap)
                     .transformed(node.transform);
+                text.line_height = size.line_height;
                 push_rich_text(&mut scene, shaper, text);
             }
         }
@@ -889,7 +892,7 @@ pub(crate) fn layout_and_paint_at<S>(
 /// Adds `text` (made of spans) to `scene` with what its spans ask for around the glyphs: backgrounds
 /// beneath them, underlines and strikethroughs over them.
 fn push_rich_text(scene: &mut Scene, shaper: &mut Shaper, text: Text) {
-    let runs = shaper.span_runs(&text.spans, text.style, text.wrap_width);
+    let runs = shaper.span_runs_at(&text.spans, text.font(), text.wrap_width);
     let size = text.style.size;
     let (clip, transform) = (text.clip, text.transform);
     let quad =
@@ -955,10 +958,21 @@ fn build<S>(
     text_style.family = style.text_family.or(text_style.family);
     text_style.weight = style.text_weight.unwrap_or(text_style.weight);
     text_style.italic = style.text_italic.unwrap_or(text_style.italic);
+    // The default is kept as `None`, so asking for it is the same as not asking.
+    let line_height = style
+        .text_line_height
+        .map_or(inherited.line_height, |times| {
+            (times != LINE_HEIGHT).then_some(times)
+        });
+    let font = Font {
+        style: text_style,
+        line_height,
+    };
     let text_color = style.text_color.unwrap_or(inherited.color);
     let below = Inherited {
         color: text_color,
         style: text_style,
+        line_height,
     };
     let index = nodes.len();
     let taffy_style = to_taffy(&style);
@@ -1020,14 +1034,14 @@ fn build<S>(
 
     let taffy_id = match kind {
         Kind::Text(content) => {
-            nodes[index].text = Some((content.clone(), text_style, text_color));
+            nodes[index].text = Some((content.clone(), font, text_color));
             nodes[index].text_wrap = style.text_wrap;
             tree.new_leaf_with_context(
                 taffy_style,
                 TextLeaf {
                     content,
                     spans: Vec::new(),
-                    style: text_style,
+                    style: font,
                     wrap: style.text_wrap,
                 },
             )
@@ -1035,7 +1049,7 @@ fn build<S>(
         }
         Kind::Rich(spans, on_span_click) => {
             let content = crate::rich::concat(&spans);
-            nodes[index].text = Some((content.clone(), text_style, text_color));
+            nodes[index].text = Some((content.clone(), font, text_color));
             nodes[index].text_wrap = style.text_wrap;
             nodes[index].spans = spans.clone();
             nodes[index].on_span_click = on_span_click;
@@ -1044,7 +1058,7 @@ fn build<S>(
                 TextLeaf {
                     content,
                     spans,
-                    style: text_style,
+                    style: font,
                     wrap: style.text_wrap,
                 },
             )
@@ -1502,6 +1516,29 @@ mod tests {
             .child(div().h_full().w_full());
         let (laid, _) = lay(root, &mut shaper);
         assert_eq!(b(&laid, 1), (7., 5., 390., 294.));
+    }
+
+    #[test]
+    fn rich_text_keeps_its_chip_and_underline_with_the_text_on_a_taller_line() {
+        use crate::{element::rich_text, rich::Span};
+        let red = Color::hex(0xff0000);
+        let drawn = |times: f32| {
+            let mut span = Span::new("chip").underline();
+            span.background = Some(red);
+            let root: Element<()> = div()
+                .text_size(16.)
+                .line_height(times)
+                .child(rich_text([span]));
+            let (_, scene) = lay(root, &mut Shaper::new());
+            let quads: Vec<Rect> = scene.quads().map(|q| q.bounds).collect();
+            assert_eq!(quads.len(), 2, "the chip and the underline");
+            quads
+        };
+        let (usual, tall) = (drawn(1.4), drawn(2.));
+        // Lines of 22 and 32 px: everything is 5 px further down, and no bigger.
+        for (usual, tall) in usual.iter().zip(&tall) {
+            assert_eq!((tall.y - usual.y, tall.h), (5., usual.h));
+        }
     }
 
     #[test]

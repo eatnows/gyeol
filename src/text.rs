@@ -277,7 +277,7 @@ impl TextSystem {
                 let (buffer, font_system) = shaper.buffer_and_fonts_wrapped(
                     &text.content,
                     &text.spans,
-                    text.style,
+                    text.font(),
                     text.wrap_width,
                 );
                 for run in buffer.layout_runs() {

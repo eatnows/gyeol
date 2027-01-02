@@ -64,12 +64,55 @@ impl From<f32> for TextStyle {
     }
 }
 
+/// The line height, as a multiple of the font size, of text that does not set one.
+pub(crate) const LINE_HEIGHT: f32 = 1.4;
+
+/// A [`TextStyle`] with the line height it is laid out at: what it takes to shape text. The line height
+/// is a multiple of the size, [`LINE_HEIGHT`] when `None`. Not a field of `TextStyle`, whose fields are
+/// all public.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Font {
+    pub style: TextStyle,
+    pub line_height: Option<f32>,
+}
+
+impl Font {
+    /// The height of its lines, in whole logical pixels.
+    pub fn height(&self) -> f32 {
+        self.line_height
+            .map(|times| (times, (self.style.size * times).round()))
+            .filter(|&(times, height)| times > 0. && height.is_finite())
+            // At least a pixel: cosmic-text does not take a line height of zero.
+            .map_or_else(
+                || Shaper::line_height(self.style.size),
+                |(_, height)| height.max(1.),
+            )
+    }
+}
+
+impl From<TextStyle> for Font {
+    fn from(style: TextStyle) -> Font {
+        Font {
+            style,
+            line_height: None,
+        }
+    }
+}
+
+impl From<f32> for Font {
+    fn from(size: f32) -> Font {
+        TextStyle::new(size).into()
+    }
+}
+
 type FontKey = (Option<Cow<'static, str>>, u16, bool);
 
 /// Text, style, the wrap width's bits (none: one line) and each span's length and font (none: plain text).
 type ShapedKey = (
     String,
     (u32, Option<&'static str>, u16, bool),
+    // The line height's bits.
+    u32,
     Option<u32>,
     Vec<(usize, FontKey)>,
 );
@@ -551,9 +594,10 @@ impl Shaper {
         }
     }
 
-    /// Height of one line of text at `size`.
+    /// Height of one line of text at `size`, unless an [`Element::line_height`](crate::Element::line_height)
+    /// or an [`InputStyle::line_height`](crate::InputStyle::line_height) says otherwise.
     pub fn line_height(size: f32) -> f32 {
-        (size * 1.4).round()
+        (size * LINE_HEIGHT).round()
     }
 
     /// The size of `text` wrapped to lines at most `max_width` wide: at spaces, or between characters
@@ -569,12 +613,13 @@ impl Shaper {
         style: impl Into<TextStyle>,
         max_width: f32,
     ) -> (f32, f32) {
-        self.measure(text, &[], style.into(), Some(max_width))
+        self.measure(text, &[], Into::<TextStyle>::into(style), Some(max_width))
     }
 
     /// The width of `text` without wrapping: that of its longest line when it has line breaks.
     pub fn width(&mut self, text: &str, style: impl Into<TextStyle>) -> f32 {
-        self.measure(text, &[], style.into(), None).0
+        self.measure(text, &[], Into::<TextStyle>::into(style), None)
+            .0
     }
 
     /// Like [`Shaper::wrapped_size`], for the spans of a [`rich_text`](crate::rich_text).
@@ -587,14 +632,15 @@ impl Shaper {
         self.measure(
             &crate::rich::concat(spans),
             spans,
-            style.into(),
+            Into::<TextStyle>::into(style),
             Some(max_width),
         )
     }
 
     /// Like [`Shaper::width`], for the spans of a [`rich_text`](crate::rich_text).
     pub fn rich_width(&mut self, spans: &[Span], style: impl Into<TextStyle>) -> f32 {
-        self.measure(&crate::rich::concat(spans), spans, style.into(), None)
+        let style: TextStyle = style.into();
+        self.measure(&crate::rich::concat(spans), spans, style, None)
             .0
     }
 
@@ -606,8 +652,18 @@ impl Shaper {
         style: impl Into<TextStyle>,
         wrap: Option<f32>,
     ) -> Vec<SpanRun> {
+        self.span_runs_at(spans, Into::<TextStyle>::into(style).into(), wrap)
+    }
+
+    /// [`Shaper::span_runs`] at a line height of the caller's choosing.
+    pub(crate) fn span_runs_at(
+        &mut self,
+        spans: &[Span],
+        font: Font,
+        wrap: Option<f32>,
+    ) -> Vec<SpanRun> {
         let (buffer, _) =
-            self.buffer_and_fonts_wrapped(&crate::rich::concat(spans), spans, style.into(), wrap);
+            self.buffer_and_fonts_wrapped(&crate::rich::concat(spans), spans, font, wrap);
         let mut runs: Vec<SpanRun> = Vec::new();
         for run in buffer.layout_runs() {
             let line_start = runs.len();
@@ -636,16 +692,17 @@ impl Shaper {
         &mut self,
         text: &str,
         spans: &[Span],
-        style: TextStyle,
+        style: impl Into<Font>,
         wrap: Option<f32>,
     ) -> (f32, f32) {
-        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, style, wrap);
+        let font = style.into();
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, spans, font, wrap);
         let (mut width, mut lines) = (0f32, 0usize);
         for run in buffer.layout_runs() {
             width = width.max(run.line_w);
             lines += 1;
         }
-        (width, lines.max(1) as f32 * Self::line_height(style.size))
+        (width, lines.max(1) as f32 * font.height())
     }
 
     /// The x offset of the caret before the character at byte index `byte` (clamped to the text).
@@ -685,10 +742,10 @@ impl Shaper {
     pub(crate) fn visual_lines(
         &mut self,
         text: &str,
-        style: impl Into<TextStyle>,
+        style: impl Into<Font>,
         wrap: Option<f32>,
     ) -> Vec<VisualLine> {
-        let (buffer, _) = self.buffer_and_fonts_wrapped(text, &[], style.into(), wrap);
+        let (buffer, _) = self.buffer_and_fonts_wrapped(text, &[], style, wrap);
         // Glyph offsets count from the start of their paragraph.
         let mut starts = vec![0];
         for (i, line) in buffer.buffer.lines.iter().enumerate() {
@@ -749,9 +806,11 @@ impl Shaper {
         &mut self,
         text: &str,
         spans: &[Span],
-        style: TextStyle,
+        style: impl Into<Font>,
         wrap: Option<f32>,
     ) -> (&ShapedText, &mut FontSystem) {
+        let font: Font = style.into();
+        let (style, line_height) = (font.style, font.height());
         let frame = self.frame;
         let fonts: Vec<FontKey> = spans.iter().map(|s| span_font(s, style)).collect();
         let entry = self
@@ -759,6 +818,7 @@ impl Shaper {
             .entry((
                 text.to_string(),
                 style.key(),
+                line_height.to_bits(),
                 wrap.map(f32::to_bits),
                 spans
                     .iter()
@@ -768,7 +828,6 @@ impl Shaper {
             ))
             .or_insert_with(|| {
                 let size = style.size;
-                let line_height = Self::line_height(size);
                 let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
                 buffer.set_wrap(if wrap.is_some() {
                     Wrap::WordOrGlyph
@@ -852,6 +911,19 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_line_height_that_is_no_size_gives_the_default() {
+        let height = |times| {
+            let mut font = Font::from(16.);
+            font.line_height = Some(times);
+            font.height()
+        };
+        for times in [0., -1., f32::NAN, f32::INFINITY, f32::MAX] {
+            assert_eq!(height(times), 22., "{times}");
+        }
+        assert_eq!((height(2.), height(0.001)), (32., 1.));
     }
 
     #[test]

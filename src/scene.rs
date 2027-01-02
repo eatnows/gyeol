@@ -2,7 +2,10 @@
 //!
 //! Building a [`Scene`] needs no GPU or window, so layout and painting logic can be tested headlessly.
 
-use crate::{rich::Span, shaper::TextStyle};
+use crate::{
+    rich::Span,
+    shaper::{Font, TextStyle},
+};
 
 /// An sRGB color with straight (non-premultiplied) alpha, each channel in `0.0..=1.0`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -619,6 +622,9 @@ pub struct Text {
     pub clip: Option<Rect>,
     /// Wraps the text into lines at most this wide; `None` draws it on one line.
     pub wrap_width: Option<f32>,
+    /// The height of each line as a multiple of the size; `None` is the default,
+    /// [`Shaper::line_height`](crate::Shaper::line_height).
+    pub line_height: Option<f32>,
     /// Turns the text as a whole.
     pub transform: Transform,
 }
@@ -638,6 +644,7 @@ impl Text {
             spans: Vec::new(),
             clip: None,
             wrap_width: None,
+            line_height: None,
             transform: Transform::IDENTITY,
         }
     }
@@ -652,6 +659,14 @@ impl Text {
         let mut text = Text::new(origin, crate::rich::concat(&spans), style, color);
         text.spans = spans;
         text
+    }
+
+    /// What it is shaped with.
+    pub(crate) fn font(&self) -> Font {
+        Font {
+            style: self.style,
+            line_height: self.line_height,
+        }
     }
 
     /// Wraps the text at `width` logical pixels (see [`Shaper::wrapped_size`](crate::Shaper::wrapped_size)).

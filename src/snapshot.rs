@@ -1155,6 +1155,26 @@ mod tests {
     }
 
     #[test]
+    fn glyphs_are_drawn_in_the_middle_of_the_line_height_asked_for() {
+        use crate::{Text, TextStyle};
+
+        // The first row with ink, at two device pixels to a logical one.
+        let top = |line_height| {
+            let mut text = Text::new((4., 4.), "H", TextStyle::new(16.), Color::hex(0));
+            text.line_height = line_height;
+            let mut scene = Scene::default();
+            scene.push_text(text);
+            let image = render(&scene, (40., 60.), 2., solid(0xffffff))?;
+            (0..120).find(|&y| (0..80).any(|x| image.pixel(x, y)[0] < 128))
+        };
+        let (Some(usual), Some(tall)) = (top(None), top(Some(2.))) else {
+            return;
+        };
+        // A line of 32 px against one of 22: 5 px more above the letter.
+        assert_eq!(tall, usual + 10);
+    }
+
+    #[test]
     fn korean_and_chinese_letters_stay_inside_their_line() {
         use crate::{Text, TextStyle, shaper::Shaper};
 
