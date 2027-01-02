@@ -197,6 +197,11 @@ impl<S: View> Host<S> {
         applied
     }
 
+    #[cfg(test)]
+    pub(crate) fn queued_reveals(&self) -> usize {
+        self.reveals.len()
+    }
+
     pub fn new(state: S) -> Self {
         Host {
             reveals: Vec::new(),
@@ -239,6 +244,14 @@ impl<S: View> App for Host<S> {
         self.state.woken(cx);
         self.take_scroll_requests(cx);
         self.apply_reveals();
+        // Reveals for containers not laid out yet wait for a frame, which a hidden window does not
+        // draw: keep only the newest for each.
+        let mut newest: Vec<(crate::element::ElementId, crate::scene::Rect)> = Vec::new();
+        for (id, region) in self.reveals.drain(..) {
+            newest.retain(|(other, _)| *other != id);
+            newest.push((id, region));
+        }
+        self.reveals = newest;
     }
 
     fn scene(&mut self, cx: &mut Cx) -> Scene {

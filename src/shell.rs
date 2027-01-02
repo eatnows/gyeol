@@ -92,10 +92,14 @@ impl UiWaker {
         })
     }
 
-    /// Whether there was a wake to deliver. Call it **before** `woken`, so that a wake arriving while
-    /// `woken` runs notifies again instead of being lost.
-    pub(crate) fn take(&self) -> bool {
-        self.pending.swap(false, Ordering::SeqCst)
+    /// Runs `woken` once if there was a wake, and says whether it did. The mark is cleared first, so a
+    /// wake arriving while `woken` runs notifies again instead of being lost.
+    pub(crate) fn deliver(&self, woken: impl FnOnce()) -> bool {
+        let pending = self.pending.swap(false, Ordering::SeqCst);
+        if pending {
+            woken();
+        }
+        pending
     }
 }
 
@@ -851,7 +855,6 @@ impl<A: App> Shell<A> {
     /// Lets the app take in what background threads produced, then draws a new frame. A hidden window
     /// skips that frame and draws the newest state when it is visible again.
     fn woken(&mut self) {
-        self.waker.take();
         let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
             return;
         };
@@ -974,7 +977,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
         match event {
             UserEvent::DisplayOptionsChanged => self.dispatch(Event::DisplayOptionsChanged),
             UserEvent::QuitRequested => self.close_requested(event_loop),
-            UserEvent::Woken => self.woken(),
+            // Only here to wake the loop; `about_to_wait` delivers. winit (macOS) drains user events
+            // until none is left, so calling `woken` here, where it may wake again, never returns.
+            UserEvent::Woken => {}
         }
     }
 
@@ -1000,6 +1005,9 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                 let frame = match renderer.acquire() {
                     Acquired::Ready(frame) => frame,
                     Acquired::Hidden => {
+                        // `woken` may measure text; while hidden no frame lets go of it, so do it here.
+                        self.shaper.begin_frame();
+                        self.shaper.end_frame();
                         if let Some(t) = &mut self.trace {
                             t.skipped += 1;
                             t.report();
@@ -1140,6 +1148,10 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // At most once per turn of the loop, so input, frames and quitting get their turn in between.
+        // Before the exit check: `woken` may ask to close.
+        let waker = self.waker.clone();
+        waker.deliver(|| self.woken());
         if self.exit_requested {
             event_loop.exit();
         }
@@ -1280,10 +1292,23 @@ mod tests {
         handle.wake_by_ref();
         handle.wake_by_ref();
         assert_eq!(notified.try_iter().count(), 1);
-        assert!(waker.take());
-        assert!(!waker.take());
+        assert!(waker.deliver(|| {}));
+        assert!(!waker.deliver(|| panic!("nothing woke it")));
         handle.wake_by_ref();
         assert_eq!(notified.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn a_wake_made_during_delivery_is_left_for_the_next_one() {
+        let waker = UiWaker::new(|| {});
+        Waker::from(waker.clone()).wake();
+        let mut runs = 0;
+        assert!(waker.deliver(|| {
+            runs += 1;
+            Waker::from(waker.clone()).wake();
+        }));
+        assert_eq!(runs, 1);
+        assert!(waker.deliver(|| {}));
     }
 
     #[test]
