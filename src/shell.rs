@@ -1,6 +1,10 @@
 //! Opens a window and drives an [`App`] with winit's event loop.
 use std::{
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Wake, Waker},
     time::{Duration, Instant},
 };
 
@@ -33,6 +37,8 @@ pub(crate) trait Platform {
     fn set_ime_allowed(&self, allowed: bool);
     fn set_ime_cursor_area(&self, area: Rect);
     fn set_cursor(&self, cursor: crate::element::Cursor);
+    /// A waker that makes the app's `woken` run on the UI thread.
+    fn waker(&self) -> Waker;
     /// The system's current light/dark preference, if it has one.
     fn theme(&self) -> Option<SystemTheme>;
     fn clipboard_text(&self) -> Option<String>;
@@ -71,7 +77,41 @@ pub(crate) trait Platform {
     }
 }
 
-struct WindowPlatform<'a>(&'a Window);
+/// The waker behind [`Cx::waker`], shared by the shell and the test host: every wake between two
+/// calls of `woken` becomes one notification.
+pub(crate) struct UiWaker {
+    pending: AtomicBool,
+    notify: Box<dyn Fn() + Send + Sync>,
+}
+
+impl UiWaker {
+    pub(crate) fn new(notify: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(UiWaker {
+            pending: AtomicBool::new(false),
+            notify: Box::new(notify),
+        })
+    }
+
+    /// Whether there was a wake to deliver. Call it **before** `woken`, so that a wake arriving while
+    /// `woken` runs notifies again instead of being lost.
+    pub(crate) fn take(&self) -> bool {
+        self.pending.swap(false, Ordering::SeqCst)
+    }
+}
+
+impl Wake for UiWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        if !self.pending.swap(true, Ordering::SeqCst) {
+            (self.notify)();
+        }
+    }
+}
+
+struct WindowPlatform<'a>(&'a Window, &'a Arc<UiWaker>);
 
 impl Platform for WindowPlatform<'_> {
     fn set_ime_allowed(&self, allowed: bool) {
@@ -91,6 +131,10 @@ impl Platform for WindowPlatform<'_> {
         self.0
             .set_cursor_visible(cursor != crate::element::Cursor::None);
         self.0.set_cursor(crate::view::cursor_icon(cursor));
+    }
+
+    fn waker(&self) -> Waker {
+        Waker::from(self.1.clone())
     }
 
     fn theme(&self) -> Option<SystemTheme> {
@@ -244,6 +288,20 @@ impl<'a> Cx<'a> {
     pub fn request_redraw_after(&mut self, after: Duration) {
         let at = self.now + after;
         *self.wake_at = Some(self.wake_at.map_or(at, |current| current.min(at)));
+    }
+
+    /// A handle other threads use to have [`View::woken`](crate::View::woken) (or [`App::woken`]) called
+    /// on the UI thread, also while the window is hidden. Clone it into a background thread, send the
+    /// result over a channel, then call [`wake`](std::task::Waker::wake_by_ref).
+    ///
+    /// Wakes made before `woken` gets to run become one call, so drain everything that is waiting. A
+    /// wake made while `woken` runs calls it again. Waking after the window closed does nothing.
+    ///
+    /// A window that starts out covered (or behind a locked screen) draws no frame, so
+    /// [`View::tick`](crate::View::tick) has not run and a thread started there does not exist until the
+    /// window is first seen.
+    pub fn waker(&self) -> Waker {
+        self.platform.waker()
     }
 
     /// Turns input-method (IME) support on or off. Text fields want it on.
@@ -468,6 +526,10 @@ pub trait App {
         true
     }
 
+    /// Called on the UI thread after the [`Cx::waker`] was woken; see
+    /// [`View::woken`](crate::View::woken). A new frame is asked for afterwards. Does nothing by default.
+    fn woken(&mut self, _cx: &mut Cx) {}
+
     /// Called when a frame is needed.
     fn scene(&mut self, cx: &mut Cx) -> Scene;
 }
@@ -478,6 +540,8 @@ pub(crate) enum UserEvent {
     DisplayOptionsChanged,
     /// The app was asked to quit without a window event (Cmd+Q, Dock > Quit).
     QuitRequested,
+    /// [`Cx::waker`] was woken.
+    Woken,
 }
 
 /// How a window looks regardless of the system's light or dark setting.
@@ -623,6 +687,16 @@ pub fn run_with(options: WindowOptions, app: impl App) -> Result<()> {
         last_click: None,
         wake_at: None,
         failure: None,
+        waker: {
+            // `Mutex`: winit's proxy is not `Sync` on every platform.
+            let proxy = Mutex::new(proxy.clone());
+            UiWaker::new(move || {
+                // Fails only once the event loop is gone, when there is no one left to tell.
+                if let Ok(proxy) = proxy.lock() {
+                    let _ = proxy.send_event(UserEvent::Woken);
+                }
+            })
+        },
         proxy,
         exit_requested: false,
         system_events: None,
@@ -719,6 +793,8 @@ struct Shell<A: App> {
     failure: Option<crate::Error>,
     /// Wakes the event loop from outside it (a system notification) so it can deliver an event.
     proxy: winit::event_loop::EventLoopProxy<UserEvent>,
+    /// What [`Cx::waker`] hands out.
+    waker: Arc<UiWaker>,
     /// Set when the app asked to close (`Cx::request_close`); the loop exits once the event is done.
     exit_requested: bool,
     /// Keeps the subscriptions to system events alive for as long as the shell runs.
@@ -757,7 +833,7 @@ impl<A: App> Shell<A> {
         let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
             return;
         };
-        let platform = WindowPlatform(window);
+        let platform = WindowPlatform(window, &self.waker);
         let mut cx = Cx::new(
             &mut self.shaper,
             self.modifiers,
@@ -772,12 +848,33 @@ impl<A: App> Shell<A> {
         ask(&mut self.trace, window, Why::Event);
     }
 
+    /// Lets the app take in what background threads produced, then draws a new frame. A hidden window
+    /// skips that frame and draws the newest state when it is visible again.
+    fn woken(&mut self) {
+        self.waker.take();
+        let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
+            return;
+        };
+        let platform = WindowPlatform(window, &self.waker);
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            renderer.logical_size(),
+            window.scale_factor() as f32,
+            &platform,
+            &mut self.wake_at,
+        );
+        self.app.woken(&mut cx);
+        self.exit_requested |= cx.close;
+        ask(&mut self.trace, window, Why::Event);
+    }
+
     /// The window's close button or a quit command: exit unless the app says no.
     fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
         let (Some(window), Some(renderer)) = (self.window.as_ref(), self.renderer.as_ref()) else {
             return event_loop.exit();
         };
-        let platform = WindowPlatform(window);
+        let platform = WindowPlatform(window, &self.waker);
         let mut cx = Cx::new(
             &mut self.shaper,
             self.modifiers,
@@ -877,6 +974,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
         match event {
             UserEvent::DisplayOptionsChanged => self.dispatch(Event::DisplayOptionsChanged),
             UserEvent::QuitRequested => self.close_requested(event_loop),
+            UserEvent::Woken => self.woken(),
         }
     }
 
@@ -921,7 +1019,7 @@ impl<A: App> ApplicationHandler<UserEvent> for Shell<A> {
                     }
                 };
                 self.shaper.begin_frame();
-                let platform = WindowPlatform(&window);
+                let platform = WindowPlatform(&window, &self.waker);
                 let mut cx = Cx::new(
                     &mut self.shaper,
                     self.modifiers,
@@ -1171,6 +1269,22 @@ fn key(key: &WinitKey) -> Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wakes_before_delivery_notify_once_and_a_wake_after_taking_notifies_again() {
+        let (sent, notified) = std::sync::mpsc::channel();
+        let waker = UiWaker::new(move || {
+            let _ = sent.send(());
+        });
+        let handle = Waker::from(waker.clone());
+        handle.wake_by_ref();
+        handle.wake_by_ref();
+        assert_eq!(notified.try_iter().count(), 1);
+        assert!(waker.take());
+        assert!(!waker.take());
+        handle.wake_by_ref();
+        assert_eq!(notified.try_iter().count(), 1);
+    }
 
     #[test]
     fn function_and_system_keys_are_named_instead_of_other() {

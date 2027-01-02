@@ -68,6 +68,7 @@ cargo run --example textarea     # multiline input with a chat composer
 cargo run --example rich_text    # styled, clickable text spans
 cargo run --example filelist     # virtualized list with 100,000 rows
 cargo run --example interaction  # pointer input, overlays, and visual effects
+cargo run --example background   # background thread results, also while minimized
 ```
 
 Optional Cargo features enable additional examples and APIs:

@@ -27,6 +27,18 @@ pub trait View: Sized + 'static {
     /// own while no event arrives and no request is pending. Does nothing by default.
     fn tick(&mut self, _now: std::time::Instant, _cx: &mut Cx) {}
 
+    /// Called on the UI thread after the [`Cx::waker`] was woken, typically by a background thread that
+    /// has sent something over a channel. Receive it here, not in [`View::tick`] or [`View::view`]: those
+    /// run only when a frame is drawn, and a covered or minimized window or a locked screen draws none.
+    /// A frame is asked for afterwards; a hidden window draws the newest state once it is visible again.
+    /// Does nothing by default.
+    ///
+    /// While the window is hidden, [`Cx::waker`] and [`Cx::scroll_to_end`] work as usual,
+    /// [`Cx::request_redraw_after`] draws nothing and so calls no `tick` (have the background thread wake
+    /// again instead), sizes and scroll positions are those of the last drawn frame, and dialogs such as
+    /// [`Cx::pick_file`] are not held back: they open and block the UI thread.
+    fn woken(&mut self, _cx: &mut Cx) {}
+
     /// Called when the user asks to close the window: its close button, or Cmd+Q and the Dock's Quit
     /// on macOS. Return `true` to allow it (the default) or `false` to keep the window open, for
     /// example while showing a "save changes?" prompt; close later with [`Cx::request_close`].
@@ -140,7 +152,10 @@ impl<S: View> Host<S> {
     fn take_scroll_requests(&mut self, cx: &mut Cx) {
         for id in std::mem::take(&mut cx.scroll_ends) {
             self.scroll.entry(id).or_insert((0., 0.)).1 = f32::INFINITY;
-            self.ended.push(id);
+            // A hidden window lays nothing out, so this is not emptied between calls of `woken`.
+            if !self.ended.contains(&id) {
+                self.ended.push(id);
+            }
         }
         self.reveals.append(&mut cx.reveals);
     }
@@ -217,6 +232,13 @@ impl<S: View> App for Host<S> {
 
     fn close_requested(&mut self, cx: &mut Cx) -> bool {
         self.state.close_requested(cx)
+    }
+
+    fn woken(&mut self, cx: &mut Cx) {
+        cx.scroll_info = self.scroll_snapshot();
+        self.state.woken(cx);
+        self.take_scroll_requests(cx);
+        self.apply_reveals();
     }
 
     fn scene(&mut self, cx: &mut Cx) -> Scene {

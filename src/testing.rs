@@ -2,6 +2,8 @@
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
+    sync::Arc,
+    task::Waker,
     time::{Duration, Instant},
 };
 
@@ -11,13 +13,14 @@ use crate::{
     pointer::PointerSample,
     scene::{Rect, Scene},
     shaper::Shaper,
-    shell::{App, Cx, Platform},
+    shell::{App, Cx, Platform, UiWaker},
     view::{Host, View},
 };
 
 /// Remembers what the app asked the window for.
-#[derive(Default)]
 struct Recorder {
+    /// The shell's own waker type; a wake stays pending here until [`TestHost::deliver_wake`].
+    waker: Arc<UiWaker>,
     cursor: Cell<Cursor>,
     ime_allowed: Cell<bool>,
     ime_area: Cell<Option<Rect>>,
@@ -31,7 +34,30 @@ struct Recorder {
     clipboard: RefCell<Option<String>>,
 }
 
+impl Default for Recorder {
+    fn default() -> Self {
+        Recorder {
+            waker: UiWaker::new(|| {}),
+            cursor: Default::default(),
+            ime_allowed: Default::default(),
+            ime_area: Default::default(),
+            theme: Default::default(),
+            reduce_transparency: Default::default(),
+            reduce_motion: Default::default(),
+            next_pick: Default::default(),
+            picks: Default::default(),
+            maximize_toggles: Default::default(),
+            window_drags: Default::default(),
+            clipboard: Default::default(),
+        }
+    }
+}
+
 impl Platform for Recorder {
+    fn waker(&self) -> Waker {
+        Waker::from(self.waker.clone())
+    }
+
     fn set_ime_allowed(&self, allowed: bool) {
         self.ime_allowed.set(allowed);
     }
@@ -117,6 +143,7 @@ pub struct TestHost<S: View> {
     modifiers: Modifiers,
     wake_at: Option<Instant>,
     exit: bool,
+    hidden: bool,
     /// The host's own time: it moves only through [`TestHost::advance`].
     clock: Instant,
     scene: Scene,
@@ -143,6 +170,7 @@ impl<S: View> TestHost<S> {
             modifiers: Modifiers::default(),
             wake_at: None,
             exit: false,
+            hidden: false,
             clock: Instant::now(),
             scene: Scene::default(),
             mouse: None,
@@ -226,6 +254,36 @@ impl<S: View> TestHost<S> {
     /// Whether the app has closed the window: it allowed a close request or called `Cx::request_close`.
     pub fn exited(&self) -> bool {
         self.exit
+    }
+
+    /// Covers or uncovers the window (minimized, occluded, screen locked). While hidden no frame is
+    /// drawn, so [`View::tick`] and [`View::view`] do not run and [`TestHost::scene`] stays as it was;
+    /// uncovering it draws a frame.
+    pub fn set_hidden(&mut self, hidden: bool) -> &Scene {
+        self.hidden = hidden;
+        self.frame()
+    }
+
+    /// Delivers a pending wake of [`Cx::waker`] as the shell does: calls [`View::woken`], then draws a
+    /// frame unless the window is hidden. Returns false, doing nothing, when nothing woke it. A thread
+    /// that is still working has to be waited for, so call this until the expected result shows up.
+    pub fn deliver_wake(&mut self) -> bool {
+        if !self.platform.waker.take() {
+            return false;
+        }
+        let mut cx = Cx::new(
+            &mut self.shaper,
+            self.modifiers,
+            self.size,
+            self.scale,
+            &self.platform,
+            &mut self.wake_at,
+        )
+        .with_now(self.clock);
+        self.host.woken(&mut cx);
+        self.exit |= cx.close;
+        self.frame();
+        true
     }
 
     /// Delivers a drop of `files` (as one [`Event::FilesDropped`], after a hover that ends).
@@ -326,8 +384,12 @@ impl<S: View> TestHost<S> {
         self.wake_at
     }
 
-    /// Paints a frame, as the shell does when the window asks for a redraw.
+    /// Paints a frame, as the shell does when the window asks for a redraw. Does nothing while the
+    /// window is [hidden](TestHost::set_hidden).
     pub fn frame(&mut self) -> &Scene {
+        if self.hidden {
+            return &self.scene;
+        }
         self.shaper.begin_frame();
         let mut cx = Cx::new(
             &mut self.shaper,
@@ -2541,5 +2603,222 @@ mod focus_click_tests {
             1,
             "pressing elsewhere blurs the field, which must not cancel the click"
         );
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+    use crate::element::{Element, div, text};
+    use std::sync::mpsc;
+
+    /// Takes in numbers from a channel, either when a frame is drawn or when woken.
+    struct Inbox {
+        incoming: mpsc::Receiver<u32>,
+        drain_in_woken: bool,
+        got: Vec<u32>,
+        frames: u32,
+        wakes: u32,
+        waker: Option<Waker>,
+        wake_again: bool,
+    }
+
+    impl Inbox {
+        fn drain(&mut self) {
+            self.got.extend(self.incoming.try_iter());
+        }
+    }
+
+    impl View for Inbox {
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            self.frames += 1;
+            self.waker = Some(cx.waker());
+            if !self.drain_in_woken {
+                self.drain();
+            }
+        }
+
+        fn woken(&mut self, cx: &mut Cx) {
+            self.wakes += 1;
+            if self.drain_in_woken {
+                self.drain();
+            }
+            if std::mem::take(&mut self.wake_again) {
+                cx.waker().wake();
+            }
+        }
+
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            text(format!("got {}", self.got.len()))
+        }
+    }
+
+    fn inbox(drain_in_woken: bool) -> (mpsc::Sender<u32>, TestHost<Inbox>, Waker) {
+        let (send, incoming) = mpsc::channel();
+        let host = TestHost::new(
+            Inbox {
+                incoming,
+                drain_in_woken,
+                got: Vec::new(),
+                frames: 0,
+                wakes: 0,
+                waker: None,
+                wake_again: false,
+            },
+            (200., 100.),
+        );
+        let waker = host.state().waker.clone().expect("the first frame ran");
+        (send, host, waker)
+    }
+
+    fn shows(host: &TestHost<Inbox>, content: &str) -> bool {
+        host.scene().texts().any(|t| t.content == content)
+    }
+
+    #[test]
+    fn a_hidden_window_takes_in_results_in_woken_but_not_in_frames() {
+        for drain_in_woken in [false, true] {
+            let (send, mut host, waker) = inbox(drain_in_woken);
+            host.set_hidden(true);
+            send.send(1).unwrap();
+            waker.wake();
+            assert!(host.deliver_wake());
+            assert_eq!(host.state().got.len(), usize::from(drain_in_woken));
+        }
+    }
+
+    #[test]
+    fn wakes_are_joined_and_one_made_while_woken_runs_calls_it_again() {
+        let (_send, mut host, waker) = inbox(true);
+        assert!(!host.deliver_wake());
+        host.state_mut().wake_again = true;
+        waker.wake_by_ref();
+        waker.wake_by_ref();
+        assert!(host.deliver_wake());
+        assert!(host.deliver_wake());
+        assert!(!host.deliver_wake());
+        assert_eq!(host.state().wakes, 2);
+    }
+
+    #[test]
+    fn a_wake_draws_one_frame_when_visible_and_the_newest_state_once_uncovered() {
+        let (send, mut host, waker) = inbox(true);
+        let frames = host.state().frames;
+        send.send(1).unwrap();
+        waker.wake_by_ref();
+        host.deliver_wake();
+        assert_eq!(host.state().frames, frames + 1);
+        assert!(shows(&host, "got 1"));
+
+        host.set_hidden(true);
+        send.send(2).unwrap();
+        waker.wake_by_ref();
+        host.deliver_wake();
+        assert_eq!(host.state().frames, frames + 1);
+        assert!(shows(&host, "got 1"));
+        host.set_hidden(false);
+        assert!(shows(&host, "got 2"));
+    }
+
+    /// Answers each question of a background thread from `woken`.
+    struct Asked {
+        questions: mpsc::Receiver<(u32, mpsc::Sender<u32>)>,
+        waker: Option<Waker>,
+    }
+
+    impl View for Asked {
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            self.waker = Some(cx.waker());
+        }
+
+        fn woken(&mut self, _: &mut Cx) {
+            for (n, answer) in self.questions.try_iter() {
+                answer.send(n * 2).unwrap();
+            }
+        }
+
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div()
+        }
+    }
+
+    #[test]
+    fn a_background_thread_gets_answer_after_answer_from_a_hidden_window() {
+        let (ask, questions) = mpsc::channel();
+        let mut host = TestHost::new(
+            Asked {
+                questions,
+                waker: None,
+            },
+            (200., 100.),
+        );
+        let waker = host.state().waker.clone().expect("the first frame ran");
+        host.set_hidden(true);
+        let worker = std::thread::spawn(move || {
+            let mut n = 1;
+            for _ in 0..5 {
+                let (answer, answered) = mpsc::channel();
+                ask.send((n, answer)).unwrap();
+                waker.wake_by_ref();
+                n = answered
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the UI thread answers");
+            }
+            n
+        });
+        while !worker.is_finished() {
+            if !host.deliver_wake() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(worker.join().unwrap(), 32);
+    }
+
+    #[test]
+    fn waking_after_the_app_is_gone_does_nothing() {
+        let (_send, host, waker) = inbox(true);
+        drop(host);
+        waker.wake_by_ref();
+        std::thread::spawn(move || waker.wake()).join().unwrap();
+    }
+
+    /// A log that follows its end as lines arrive in the background.
+    struct Tail(u32, Option<Waker>);
+
+    impl View for Tail {
+        fn tick(&mut self, _: Instant, cx: &mut Cx) {
+            self.1 = Some(cx.waker());
+        }
+
+        fn woken(&mut self, cx: &mut Cx) {
+            self.0 += 50;
+            cx.scroll_to_end("log");
+        }
+
+        fn view(&self, _: &mut Cx) -> Element<Self> {
+            div()
+                .id("log")
+                .h(100.)
+                .overflow_y_scroll()
+                .children((0..self.0).map(|i| text(format!("line {i}"))))
+        }
+    }
+
+    #[test]
+    fn scroll_requests_made_in_woken_are_followed() {
+        let mut host = TestHost::new(Tail(0, None), (200., 100.));
+        let waker = host.state().1.clone().expect("the first frame ran");
+        waker.wake_by_ref();
+        assert!(host.deliver_wake());
+        let (_, first) = host.scroll_offset("log");
+        assert!(first > 0.);
+
+        host.set_hidden(true);
+        for _ in 0..3 {
+            waker.wake_by_ref();
+            assert!(host.deliver_wake());
+        }
+        host.set_hidden(false);
+        assert!(host.scroll_offset("log").1 > first);
     }
 }
